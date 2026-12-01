@@ -723,7 +723,7 @@ function bindLogin() {
   if (f) {
     f.onsubmit = async e => {
       e.preventDefault(); err.textContent = '';
-      try { await store.login(normId(f.id.value), f.pw.value); rerender(); } catch (x) { err.textContent = x.message; }
+      try { await store.login(normId(f.id.value), f.pw.value); rerender(); greet(store.user); } catch (x) { err.textContent = x.message; }
     };
     f.querySelector('[data-setup]')?.addEventListener('click', () => { ui.ownerSetup = true; store.authError = null; rerender(); });
   }
@@ -735,7 +735,7 @@ function bindLogin() {
       if (!ID_RE.test(id)) return err.textContent = ID_MSG;
       if (o.pw.value.length < 6) return err.textContent = '비밀번호는 6자 이상이어야 해요';
       if (o.pw.value !== o.pw2.value) return err.textContent = '비밀번호가 서로 달라요';
-      try { await store.createOwner(id, o.pw.value, o.name.value.trim() || '메인 관리자'); ui.ownerSetup = false; rerender(); toast('메인 관리자 계정이 만들어졌어요'); }
+      try { await store.createOwner(id, o.pw.value, o.name.value.trim() || '메인 관리자'); ui.ownerSetup = false; rerender(); greet(store.user); }
       catch (x) { err.textContent = x.message; }
     };
   }
@@ -1408,14 +1408,33 @@ document.addEventListener('input', e => {
   if (e.target.id === 'memq') { ui.memQuery = e.target.value; const pos = e.target.selectionStart; rerender(); const i = $('#memq'); i.focus(); i.setSelectionRange(pos, pos); }
 });
 
+/* ───────── 로딩 화면 (로고 + 환영 문구) ───────── */
+const ROLE_TITLE = { pastor: '교역자', leader: '팀장', subleader: '부팀장' };
+function greetingName(u) {
+  const title = ROLE_TITLE[u.role];
+  if (!title) return `${u.name}님`;
+  const base = String(u.name || '').replace(/\s*(강도사|전도사|목사|교역자|부팀장|팀장)$/, '').trim();
+  return `${base} ${title}님`;
+}
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function greet(u) {
+  const sp = $('#splash'), tx = $('#spText'); if (!sp || !u) return hideSplash();
+  sp.classList.remove('out');
+  tx.innerHTML = `<span class="nm">${esc(greetingName(u))}</span>\n환영 합니다`;
+  requestAnimationFrame(() => tx.classList.add('on'));
+  await wait(1700); hideSplash();
+}
+function hideSplash() { const sp = $('#splash'); if (!sp) return; sp.classList.add('out'); setTimeout(() => $('#spText')?.classList.remove('on'), 500); }
+
 /* ───────── 시작 ───────── */
 (async function boot() {
-  $('#app').innerHTML = '<div class="login"><div class="muted">불러오는 중…</div></div>';
+  const t0 = Date.now();
   try {
     store = CFG.firebase ? new FirebaseStore() : new LocalStore();
     await store.init();
   } catch (e) {
     console.error(e);
+    hideSplash();
     $('#app').innerHTML = `<div class="login"><div class="box"><h1>연결 오류</h1><p class="muted">Firebase에 연결하지 못했어요. config.js 설정과 인터넷 연결을 확인해 주세요.</p><pre class="small" style="white-space:pre-wrap">${esc(e.message)}</pre></div></div>`;
     return;
   }
@@ -1426,4 +1445,5 @@ document.addEventListener('input', e => {
     if (sheetStack.length && draft) renderEditorBody();
   });
   rerender();
+  if (store.user) { await wait(Math.max(0, 500 - (Date.now() - t0))); greet(store.user); } else hideSplash();
 })();

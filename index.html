@@ -6,9 +6,9 @@
 <meta name="theme-color" content="#1c1b1f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="SLS 방송팀">
-<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png?v=20">
-<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=20">
-<link rel="manifest" href="manifest.webmanifest?v=20">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png?v=21">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=21">
+<link rel="manifest" href="manifest.webmanifest?v=21">
 <title>SLS 방송팀 관리 시스템</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <style>
@@ -258,15 +258,24 @@ table.rt td.ab{color:var(--danger);font-size:12px;white-space:normal}
 .mybanner{display:flex;align-items:center;gap:12px;padding:13px 15px;margin:4px 0 12px;border-color:var(--accent);background:var(--accent-soft)}
 .mybanner .mb-pos{font-size:17px;font-weight:800;margin-top:2px;letter-spacing:-.01em}
 .pos .nm.me{color:var(--accent)}
+#splash{position:fixed;inset:0;z-index:500;display:flex;align-items:center;justify-content:center;background:var(--bg);transition:opacity .45s ease,visibility .45s}
+#splash.out{opacity:0;visibility:hidden}
+#splash .sp-in{display:flex;flex-direction:column;align-items:center;gap:26px;padding:24px;text-align:center}
+#splash .sp-text{font-size:26px;font-weight:800;letter-spacing:-.02em;line-height:1.35;white-space:pre-line;min-height:70px;opacity:0;transform:translateY(8px);transition:opacity .5s ease,transform .5s ease}
+#splash .sp-text.on{opacity:1;transform:none}
+#splash .sp-text .nm{color:var(--accent)}
+#splash .sp-logo{width:110px;height:110px;animation:sppulse 1.6s ease-in-out infinite}
+@keyframes sppulse{0%,100%{transform:scale(1)}50%{transform:scale(.94)}}
 .banner{padding:14px;border-radius:14px;background:var(--yellow-soft);border:1px solid #f1d58a;font-size:13.5px;margin-bottom:12px}
 @media (prefers-color-scheme:dark){.banner{border-color:#5a4a1d}}
 </style>
 </head>
 <body>
+<div id="splash"><div class="sp-in"><div class="sp-text" id="spText"></div><svg class="sp-logo" viewBox="0 0 232 232" aria-hidden="true"><defs><clipPath id="spd"><polygon points="116,0 232,116 116,232 0,116"/></clipPath></defs><g clip-path="url(#spd)"><rect width="232" height="232" fill="#404040"/><rect x="113" y="0" width="6" height="116" fill="#f6921e"/><rect x="113" y="116" width="6" height="116" fill="#6dcef5"/><rect x="0" y="113" width="116" height="6" fill="#ee5ba0"/><rect x="116" y="113" width="116" height="6" fill="#d6de23"/><rect x="113" y="113" width="6" height="6" fill="#fff"/></g></svg></div></div>
 <div id="app"></div>
 <div id="sheets"></div>
-<script src="config.js?v=20"></script>
-<script src="seed.js?v=20"></script>
-<script type="module" src="app.js?v=20"></script>
+<script src="config.js?v=21"></script>
+<script src="seed.js?v=21"></script>
+<script type="module" src="app.js?v=21"></script>
 </body>
 </html>
