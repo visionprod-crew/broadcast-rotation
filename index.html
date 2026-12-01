@@ -6,9 +6,9 @@
 <meta name="theme-color" content="#1c1b1f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="SLS 방송팀">
-<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png?v=23">
-<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=23">
-<link rel="manifest" href="manifest.webmanifest?v=23">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png?v=24">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=24">
+<link rel="manifest" href="manifest.webmanifest?v=24">
 <title>SLS 방송팀 관리 시스템</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <style>
@@ -200,7 +200,7 @@ table.rt td.ab{color:var(--danger);font-size:12px;white-space:normal}
 .li .d{font-size:12.5px;color:var(--sub)}
 
 /* login */
-.login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+.login{min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:18vh 24px 40px;padding-top:18dvh}
 .login .box{width:100%;max-width:380px}
 .login-logo{background:#1c1c1f;border-radius:18px;padding:22px 20px;margin-bottom:22px;display:flex;justify-content:center}
 .login-logo img{width:100%;max-width:320px;height:auto;display:block}
@@ -261,10 +261,10 @@ table.rt td.ab{color:var(--danger);font-size:12px;white-space:normal}
 .mybanner{display:flex;align-items:center;gap:12px;padding:13px 15px;margin:4px 0 12px;border-color:var(--accent);background:var(--accent-soft)}
 .mybanner .mb-pos{font-size:17px;font-weight:800;margin-top:2px;letter-spacing:-.01em}
 .pos .nm.me{color:var(--accent)}
-#splash{position:fixed;inset:0;z-index:500;display:flex;align-items:center;justify-content:center;background:#1c1c1f;color:#fff;transition:opacity .45s ease,visibility .45s}
+#splash{position:fixed;inset:0;z-index:500;display:flex;align-items:flex-start;justify-content:center;padding-top:32vh;padding-top:32dvh;background:#1c1c1f;color:#fff;transition:opacity .45s ease,visibility .45s}
 #splash.out{opacity:0;visibility:hidden}
-#splash .sp-in{position:relative;display:flex;justify-content:center;text-align:center}
-#splash .sp-text{position:absolute;left:50%;bottom:calc(100% + 28px);width:90vw;margin-left:-45vw;font-size:26px;font-weight:800;letter-spacing:-.02em;line-height:1.35;white-space:pre-line;min-height:70px;opacity:0;transform:translateY(8px);transition:opacity .5s ease,transform .5s ease}
+#splash .sp-in{display:flex;flex-direction:column;align-items:center;gap:28px;text-align:center}
+#splash .sp-text{font-size:26px;font-weight:800;letter-spacing:-.02em;line-height:1.35;white-space:pre-line;min-height:70px;opacity:0;transform:translateY(8px);transition:opacity .5s ease,transform .5s ease}
 #splash .sp-text.on{opacity:1;transform:none}
 #splash .sp-text .nm{color:#f6a23a}
 #splash .sp-logo{width:min(84vw,440px);height:auto;animation:sppulse 1.8s ease-in-out infinite}
@@ -274,11 +274,11 @@ table.rt td.ab{color:var(--danger);font-size:12px;white-space:normal}
 </style>
 </head>
 <body>
-<div id="splash"><div class="sp-in"><div class="sp-text" id="spText"></div><img class="sp-logo" src="icons/logo-full.png?v=23" alt="SLS BROADCAST · Location Management System"></div></div>
+<div id="splash"><div class="sp-in"><div class="sp-text" id="spText"></div><img class="sp-logo" src="icons/logo-full.png?v=24" alt="SLS BROADCAST · Location Management System"></div></div>
 <div id="app"></div>
 <div id="sheets"></div>
-<script src="config.js?v=23"></script>
-<script src="seed.js?v=23"></script>
-<script type="module" src="app.js?v=23"></script>
+<script src="config.js?v=24"></script>
+<script src="seed.js?v=24"></script>
+<script type="module" src="app.js?v=24"></script>
 </body>
 </html>
