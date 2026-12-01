@@ -691,6 +691,7 @@ function renderLogin() {
   const err = store.authError ? esc(store.authError) : '';
   if (setup || ui.ownerSetup) {
     return `<div class="login"><div class="box">
+      <div class="login-logo"><img src="icons/logo-full.png?v=23" alt="SLS BROADCAST · Location Management System"></div>
       <div class="brand">VISION FILM CREW</div>
       <h1>메인 관리자 만들기</h1>
       <p class="muted" style="margin:0 0 18px">처음 한 번만 설정해요. 이 계정으로 팀장·부팀장 계정을 만들 수 있어요.</p>
@@ -705,7 +706,8 @@ function renderLogin() {
       </form></div></div>`;
   }
   return `<div class="login"><div class="box">
-    <div class="brand">VISION FILM CREW</div>
+    <div class="login-logo"><img src="icons/logo-full.png?v=23" alt="SLS BROADCAST · Location Management System"></div>
+      <div class="brand">VISION FILM CREW</div>
     <h1>SLS 방송팀 관리 시스템</h1>
     <p class="muted" style="margin:0 0 18px">${esc(D().settings.teamName)} 포지션 관리</p>
     <form id="loginForm">
