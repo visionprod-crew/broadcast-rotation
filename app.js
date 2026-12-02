@@ -420,6 +420,17 @@ function openNotify(date) {
   let withSpare = false;
   const el = openSheet({ title: `${dotDate(date).slice(5)}(${dow(date)}) 포지션 알림`, body: '<div id="ntBody"></div>', wide: true });
   let subMembers = null;
+  // 카톡 공유용 이미지: 탭 시점에 바로 공유할 수 있도록 미리 만들어 둠 (iOS는 공유를 탭 직후에만 허용)
+  let img = { key: '', blob: null };
+  const prepImg = async () => {
+    const r = D().rotations[date]; if (!r) return;
+    const st = D().settings, key = JSON.stringify([lineupKey(r), r.memo || '', st.cardTitle, st.footer, st.teamName]);
+    if (img.key === key) return;
+    img = { key, blob: null };
+    await fontsReady();
+    const c = drawCardImage(r, st);
+    c.toBlob(b => { if (img.key === key) img.blob = b; }, 'image/png');
+  };
   const loadSubs = async () => { if (!PUSH.configured()) return; try { subMembers = new Set((await store.listPushSubs(notifyTargets(D().rotations[date], true))).map(s => s.memberId)); draw(); } catch (e) { console.warn(e); } };
   const draw = () => {
     const r = D().rotations[date]; if (!r) return;
@@ -438,7 +449,7 @@ function openNotify(date) {
       <div style="display:grid;gap:8px;margin-top:14px">
         <button class="btn primary" id="ntApp" style="height:48px">🔔 ${r.notifiedAt ? '앱 알림 다시 보내기 (확인 초기화)' : '앱 알림 보내기'}</button>
         <a class="btn" id="ntSms" href="${smsHref(nums, noticeText(r))}" style="height:48px">💬 단체 문자 보내기 (${nums.length}명)</a>
-        <button class="btn kakao" id="ntKakao" style="height:48px">${I.kakao}카톡 단톡방용 문구 복사</button>
+        <button class="btn kakao" id="ntKakao" style="height:48px">${I.kakao}카카오톡으로 이미지 공유</button>
       </div>
       ${noPhone.length ? `<p class="muted small" style="margin:10px 2px 0">연락처가 없어 문자에서 빠지는 사람: ${noPhone.map(esc).join(', ')}</p>` : ''}
       <p class="muted small" style="margin:8px 2px 0">${PUSH.configured() ? '앱 알림은 📲 표시가 있는 사람(폰 알림을 켠 사람)에게 아이폰·갤럭시 알림으로도 가요. ' : ''}단체 문자는 휴대폰의 문자 앱이 열리고, 보내기는 직접 눌러야 해요.</p>`;
@@ -455,9 +466,10 @@ function openNotify(date) {
       draw();
     };
     $('#ntKakao', el).onclick = () => {
-      const t = `${ids.map(id => '@' + member(id).name).join(' ')}\n${noticeText(r)}`;
-      copyText(t, '복사했어요. 단톡방에 붙여넣기 하세요');
+      if (!img.blob) { prepImg(); return toast('이미지를 준비 중이에요. 잠시 후 다시 눌러주세요'); }
+      shareBlob(img.blob, `방송팀_포지션_${date.replaceAll('-', '')}.png`);
     };
+    prepImg();
   };
   draw(); loadSubs();
   const off = () => draw(); store.subscribe(off); el._onClose = () => store.listeners.delete(off);
@@ -1048,10 +1060,13 @@ function downloadBlob(blob, name) {
 }
 function shareImage() {
   if (!cardBlob) return toast('이미지를 준비 중이에요. 잠시 후 다시 눌러주세요');
-  const file = new File([cardBlob], fileName(), { type: 'image/png' });
+  shareBlob(cardBlob, fileName());
+}
+function shareBlob(blob, name) {
+  const file = new File([blob], name, { type: 'image/png' });
   if (navigator.canShare?.({ files: [file] })) {
-    navigator.share({ files: [file] }).catch(e => { if (e.name !== 'AbortError') { downloadBlob(cardBlob, fileName()); toast('공유가 안 돼서 이미지로 저장했어요'); } });
-  } else { downloadBlob(cardBlob, fileName()); toast('이 브라우저는 바로 공유가 안 돼요. 저장된 이미지를 카톡으로 보내주세요'); }
+    navigator.share({ files: [file] }).catch(e => { if (e.name !== 'AbortError') { downloadBlob(blob, name); toast('공유가 안 돼서 이미지로 저장했어요'); } });
+  } else { downloadBlob(blob, name); toast('이 브라우저는 바로 공유가 안 돼요. 저장된 이미지를 카톡으로 보내주세요'); }
 }
 async function copyImage() {
   if (!cardBlob) return toast('이미지를 준비 중이에요');
