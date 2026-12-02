@@ -1442,7 +1442,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 async function greet(u) {
   const sp = $('#splash'), tx = $('#spText'); if (!sp || !u) return hideSplash();
   sp.classList.remove('out');
-  tx.innerHTML = `<span class="nm">${esc(greetingName(u))}</span> 환영 합니다`;
+  tx.innerHTML = `<span class="nm">${esc(greetingName(u))}</span> 환영합니다`;
   requestAnimationFrame(() => tx.classList.add('on'));
   await wait(1700); hideSplash();
 }
