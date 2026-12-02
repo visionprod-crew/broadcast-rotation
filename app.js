@@ -428,6 +428,7 @@ function openNotify(date) {
     const nums = ids.map(id => (member(id).phone || '').replace(/\D/g, '')).filter(Boolean);
     const noPhone = ids.filter(id => !member(id).phone).map(id => member(id).name);
     $('#ntBody', el).innerHTML = `
+      ${r.notifiedAt && r.changedAt > r.notifiedAt ? `<div class="banner" style="margin-bottom:8px;border-color:var(--danger);background:var(--danger-soft);color:var(--danger)"><b>알림을 보낸 뒤 포지션이 바뀌었어요.</b> 바뀐 내용을 알리려면 <b>앱 알림 다시 보내기</b>를 눌러주세요.</div>` : ''}
       <div class="banner" style="margin-bottom:12px">${r.notifiedAt ? `<b>앱 알림 보냄</b> · ${fmtTime(r.notifiedAt)}${r.notifiedBy ? ` · ${esc(r.notifiedBy)}` : ''}<br>확인 <b>${acked}</b> / ${ids.length}명` : '아직 앱 알림을 보내지 않았어요. 보내면 대상자가 앱에 들어왔을 때 내 포지션과 <b>확인했어요</b> 버튼이 보여요.'}</div>
       <label class="switch" style="margin:0 0 10px"><div><b>예비/휴가 인원도 포함</b></div><button type="button" class="tgl ${withSpare ? 'on' : ''}" id="ntSp"></button></label>
       <div class="card list">${ids.map(id => { const m = member(id), a = ackOf(r, id), ps = positionsOf(r, id); return `<div class="li" style="padding:11px 14px">
@@ -795,9 +796,10 @@ function renderSvc(r, isNext, isPast) {
   return `<article class="card svc ${isPast ? 'past' : ''}">
     <div class="svc-head"><div class="svc-date">${dotDate(r.date).slice(5)}<span class="dow">(${dow(r.date)})</span></div>
       ${isNext ? '<span class="badge">이번 주</span>' : isPast ? '<span class="badge past">지남</span>' : ''}
+      ${r.notifiedAt && r.changedAt > r.notifiedAt && !isPast ? '<span class="badge" style="background:var(--danger)">알림 후 변경됨</span>' : ''}
       <div class="grow"></div>
       <button class="btn sm ghost" data-act="toWeek" data-v="${r.date}">${I.share}공지</button>
-      ${can.editRotation() && !isPast ? `<button class="btn sm ghost" data-act="notify" data-v="${r.date}" title="포지션 알림">${I.bell}${r.notifiedAt ? `<span class="small">${notifyTargets(r).filter(id => ackOf(r, id)).length}/${notifyTargets(r).length}</span>` : '알림'}</button>` : ''}
+      ${can.editRotation() ? `<button class="btn sm ghost" data-act="notify" data-v="${r.date}" title="포지션 알림">${I.bell}${r.notifiedAt ? `<span class="small">${notifyTargets(r).filter(id => ackOf(r, id)).length}/${notifyTargets(r).length}</span>` : '알림'}</button>` : ''}
       ${can.editRotation() ? `<button class="btn sm" data-act="edit" data-v="${r.date}">${I.pen}편집</button>` : ''}
     </div>
     ${r.memo ? `<div class="memo">📌 ${esc(r.memo)}</div>` : ''}
@@ -843,7 +845,10 @@ function renderEditorBody() {
   $('#edAn').onclick = () => openAnalysis(draft.date, draft.date);
   $('#memo').oninput = e => draft.memo = e.target.value;
 }
+function lineupKey(r) { return JSON.stringify([...SLOTS.map(s => r[s.k] || ''), [...(r.spare || [])].sort(), [...(r.absent || [])].sort()]); }
 async function saveDraft() {
+  const prev = D().rotations[draft.date];
+  if (prev?.notifiedAt && lineupKey(prev) !== lineupKey(draft)) draft.changedAt = Date.now();
   try { await store.saveRotation(draft); closeSheet(); toast('저장했어요'); } catch (e) { toast('저장 실패: ' + e.message); }
 }
 async function delDraft() {
@@ -1371,7 +1376,7 @@ const ACT = {
   memf: v => { ui.memFilter = v; saveUI(); rerender(); },
   openMember: v => openMemberEditor(v),
   memberAn: v => openMemberAnalysis(v),
-  notify: v => openNotify(v),
+  notify: async v => { if (v < todayISO() && !await confirmBox(`${dotDate(v)}은(는) 이미 지난 날짜예요.\n그래도 알림 창을 열까요?`, '열기')) return; openNotify(v); },
   pushOn: () => enablePush(),
   pushOff: () => disablePush(),
   pushHide: () => { lsSet('vfc-rotation:pushHide', true); rerender(); },
