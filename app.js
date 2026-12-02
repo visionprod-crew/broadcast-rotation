@@ -797,11 +797,11 @@ function renderSvc(r, isNext, isPast) {
     <div class="svc-head"><div class="svc-date">${dotDate(r.date).slice(5)}<span class="dow">(${dow(r.date)})</span></div>
       ${isNext ? '<span class="badge">이번 주</span>' : isPast ? '<span class="badge past">지남</span>' : ''}
       ${r.notifiedAt && r.changedAt > r.notifiedAt && !isPast ? '<span class="badge" style="background:var(--danger)">알림 후 변경됨</span>' : ''}
-      <div class="grow"></div>
+      <div class="svc-acts">
       <button class="btn sm ghost" data-act="toWeek" data-v="${r.date}">${I.share}공지</button>
       ${can.editRotation() ? `<button class="btn sm ghost" data-act="notify" data-v="${r.date}" title="포지션 알림">${I.bell}${r.notifiedAt ? `<span class="small">${notifyTargets(r).filter(id => ackOf(r, id)).length}/${notifyTargets(r).length}</span>` : '알림'}</button>` : ''}
       ${can.editRotation() ? `<button class="btn sm" data-act="edit" data-v="${r.date}">${I.pen}편집</button>` : ''}
-    </div>
+    </div></div>
     ${r.memo ? `<div class="memo">📌 ${esc(r.memo)}</div>` : ''}
     <div class="svc-grid">${cells.join('')}</div>
     <div class="svc-foot">

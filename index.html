@@ -6,9 +6,9 @@
 <meta name="theme-color" content="#1c1b1f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="SLS 방송팀">
-<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png?v=26">
-<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=26">
-<link rel="manifest" href="manifest.webmanifest?v=26">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png?v=27">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=27">
+<link rel="manifest" href="manifest.webmanifest?v=27">
 <title>SLS 방송팀 관리 시스템</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <style>
@@ -79,7 +79,7 @@ textarea.input{height:auto;min-height:70px;padding:10px 14px;resize:vertical}
 .input:focus{border-color:var(--ink)}
 label.f{display:block;font-size:12.5px;font-weight:700;color:var(--sub);margin:14px 2px 6px}
 .seg{display:inline-flex;background:var(--line2);border-radius:11px;padding:3px;gap:2px}
-.seg button{padding:6px 12px;border-radius:8px;font-size:13px;font-weight:700;color:var(--sub)}
+.seg button{white-space:nowrap;padding:6px 12px;border-radius:8px;font-size:13px;font-weight:700;color:var(--sub)}
 .seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
 
 /* ── month header ── */
@@ -93,7 +93,10 @@ label.f{display:block;font-size:12.5px;font-weight:700;color:var(--sub);margin:1
 
 /* ── service card ── */
 .svc{padding:0;overflow:hidden;margin-bottom:12px}
-.svc-head{display:flex;align-items:center;gap:10px;padding:13px 14px 11px;border-bottom:1px solid var(--line2)}
+.svc-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:13px 14px 11px;border-bottom:1px solid var(--line2)}
+.svc-acts{display:flex;align-items:center;gap:6px;margin-left:auto;flex-shrink:0}
+.svc-acts .btn{white-space:nowrap;flex-shrink:0}
+@media (max-width:420px){.seg button{padding:6px 10px}.svc-head{gap:8px}.svc-acts{gap:5px}.svc-acts .btn.sm{padding:0 9px;gap:4px}}
 .svc-date{font-size:17px;font-weight:800;letter-spacing:-.01em}
 .svc-date .dow{color:var(--sub);font-weight:600;font-size:14px;margin-left:2px}
 .badge{white-space:nowrap;font-size:11px;font-weight:800;padding:3px 8px;border-radius:99px;background:var(--accent);color:#fff}
@@ -275,11 +278,11 @@ table.rt td.ab{color:var(--danger);font-size:12px;white-space:normal}
 </style>
 </head>
 <body>
-<div id="splash"><div class="sp-in"><div class="sp-text" id="spText"></div><img class="sp-logo" src="icons/logo-full.png?v=26" alt="SLS BROADCAST · Location Management System"></div></div>
+<div id="splash"><div class="sp-in"><div class="sp-text" id="spText"></div><img class="sp-logo" src="icons/logo-full.png?v=27" alt="SLS BROADCAST · Location Management System"></div></div>
 <div id="app"></div>
 <div id="sheets"></div>
-<script src="config.js?v=26"></script>
-<script src="seed.js?v=26"></script>
-<script type="module" src="app.js?v=26"></script>
+<script src="config.js?v=27"></script>
+<script src="seed.js?v=27"></script>
+<script type="module" src="app.js?v=27"></script>
 </body>
 </html>
