@@ -26,6 +26,9 @@ const MULTI = [{ k: 'spare', label: '예비/휴가' }, { k: 'absent', label: '�
 const ROLE_TAGS = ['PD', '메인', '3C', '4C', 'PTZ', 'Jib', '자막'];
 const MEMBER_TYPES = ['팀원', '사역자'];
 const ROLES = { owner: '메인 관리자', pastor: '교역자', leader: '팀장', subleader: '부팀장', member: '팀원' };
+// 명단의 직책(title) — 계정 역할과 같은 값. 예전 데이터는 비고(note)에서 짐작
+const TITLE_WORD = /^(팀장|부팀장|교역자|강도사|전도사|목사)$/;
+const titleOf = m => m.title !== undefined ? m.title : /부팀장/.test(m.note || '') ? 'subleader' : /팀장/.test(m.note || '') ? 'leader' : /강도사|전도사|목사|교역자/.test(m.note || '') || m.type === '사역자' ? 'pastor' : '';
 const ROLE_ORDER = ['owner', 'pastor', 'leader', 'subleader', 'member'];
 const ROLE_OPTS = ['pastor', 'leader', 'subleader', 'member'];
 const can = {
@@ -268,12 +271,35 @@ class FirebaseStore {
     if (!owner && !Object.keys(teams).length) throw new Error('배정된 팀이 없는 계정이에요. 메인 관리자에게 문의해 주세요.');
     this.user = { uid: u.uid, loginId, name, owner, teams, memberIds: memberIdsOf(d), role: owner ? 'owner' : topRole(teams), memberId: null };
     if (owner) await this._ownerSetup();
-    else {
+    else this._watchMe(ref);
+    if (!owner) {
       // 내가 속한 팀 이름
       const ts = await Promise.all(Object.keys(teams).map(async t => { try { const x = await F.getDoc(F.doc(db, 'teams', t)); return { id: t, ...(x.data() || {}) }; } catch { return { id: t }; } }));
       this.teams = ts.map(t => ({ ...t, name: t.name || (t.id === MAIN_TEAM ? DEFAULT_SETTINGS.teamName : '팀') })).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
       if (this.teams.length === 1) this.enterTeam(this.teams[0].id, true);
     }
+  }
+  // 관리자가 역할·팀을 바꾸면 다시 로그인하지 않아도 바로 반영
+  _watchMe(ref) {
+    let first = true;
+    this.unsubs.push(this.F.onSnapshot(ref, async snap => {
+      if (first) { first = false; return; }
+      const d = snap.data(); if (!d || !this.user) return;
+      if (d.admin === true) { location.reload(); return; }
+      const teams = teamsOf(d), old = this.user.teams;
+      this.user.teams = teams; this.user.memberIds = memberIdsOf(d);
+      const added = Object.keys(teams).filter(t => !this.teams.some(x => x.id === t));
+      if (added.length) {
+        const ts = await Promise.all(added.map(async t => { try { const x = await this.F.getDoc(this.F.doc(this.db, 'teams', t)); return { id: t, ...(x.data() || {}) }; } catch { return { id: t, name: '팀' }; } }));
+        this.teams = [...this.teams, ...ts];
+      }
+      this.teams = this.teams.filter(t => teams[t.id]);
+      if (this.teamId && !teams[this.teamId]) { toast('이 팀에서 빠졌어요'); this.teams.length ? this.leaveTeam() : location.reload(); return; }
+      if (this.teamId) { this.user.role = teams[this.teamId]; this.user.memberId = this.user.memberIds[this.teamId] || null; }
+      else this.user.role = topRole(teams);
+      if (this.teamId && old[this.teamId] !== teams[this.teamId]) toast(`역할이 ${ROLES[teams[this.teamId]]}(으)로 바뀌었어요`);
+      this._emit();
+    }, e => console.warn('me', e.code)));
   }
   async _ownerSetup() {
     const { F, db } = this;
@@ -1325,9 +1351,9 @@ function renderMembers() {
     <div class="card list">${list.map(m => `
       <div class="mem ${m.active ? '' : 'off'}">
         <button class="row grow" style="text-align:left;gap:12px" data-act="openMember" data-v="${m.id}">
-          <div class="av ${/팀장/.test(m.note || '') ? 'leader' : ''}">${esc(m.name[0])}</div>
+          <div class="av ${['leader', 'subleader', 'pastor'].includes(titleOf(m)) ? 'leader' : ''}">${esc(m.name[0])}</div>
           <div class="grow">
-            <div class="nm"><span>${esc(m.name)}</span>${m.age ? `<span class="age">${esc(m.age)}또래</span>` : ''}${m.note ? `<span class="chip ${/팀장/.test(m.note) ? 'warn' : ''}" style="font-size:11.5px;padding:1px 8px">${esc(m.note)}</span>` : ''}${m.type !== '팀원' ? `<span class="chip tag">${esc(m.type)}</span>` : ''}</div>
+            <div class="nm"><span>${esc(m.name)}</span>${m.age ? `<span class="age">${esc(m.age)}또래</span>` : ''}${titleOf(m) ? `<span class="chip warn" style="font-size:11.5px;padding:1px 8px">${ROLES[titleOf(m)]}</span>` : ''}${m.note && !TITLE_WORD.test(m.note.trim()) ? `<span class="chip" style="font-size:11.5px;padding:1px 8px">${esc(m.note)}</span>` : ''}${m.type !== '팀원' ? `<span class="chip tag">${esc(m.type)}</span>` : ''}</div>
             <div class="sub">${m.phone ? esc(m.phone) : '<span style="color:var(--mute)">연락처 없음</span>'} · 올해 ${yearCounts[m.id]?.n || 0}회 ${(m.roles || []).map(t => `<span class="chip tag">${esc(t)}</span>`).join('')}</div>
           </div>
         </button>
@@ -1372,6 +1398,34 @@ function openBulkMembers() {
     } catch (e) { $('#bmErr', el).textContent = `${ok}명 추가 후 실패: ${e.message}`; $('#bmGo', el).disabled = false; }
   };
 }
+// 명단 직책 → 연결된 계정 역할
+async function syncAccountRole(m) {
+  if (!can.manageUsers()) return '저장했어요 · 계정 역할은 팀장·교역자가 설정 → 계정 관리에서 바꿔주세요';
+  try {
+    const u = (await store.listUsers()).find(x => x.memberIds?.[store.teamId] === m.id || x.name === m.name);
+    if (!u) return null;
+    const want = m.title || 'member';
+    if (u.role === want) return null;
+    if (u.uid === store.user.uid || !canManage(u) || !roleOpts().includes(want)) return `저장했어요 · ${u.name}님의 계정 역할(${ROLES[u.role]})은 바꿀 권한이 없어요`;
+    await store.setTeamRole(u.uid, store.teamId, want);
+    return `저장했어요 · ${u.name}님의 계정 역할도 ${ROLES[want]}(으)로 바꿨어요`;
+  } catch (e) { return '저장했어요 · 계정 역할 변경 실패: ' + e.message; }
+}
+// 계정 역할 → 명단 직책 (계정 역할이 기준. 팀장·교역자가 팀원·설정 화면을 열 때 맞춰줌)
+const titleSynced = new Set();
+async function syncMemberTitles(force) {
+  const t = store.teamId;
+  if (!t || !can.editMembers() || !store.ready || (!force && titleSynced.has(t))) return;
+  titleSynced.add(t);
+  try {
+    const users = await store.listUsers(); if (t !== store.teamId) return;
+    for (const u of users) {
+      const m = D().members[u.memberIds?.[t]] || Object.values(D().members).find(x => x.name === u.name);
+      const want = u.role === 'member' ? '' : u.role;
+      if (m && m.title !== want) await store.saveMember({ ...m, title: want });
+    }
+  } catch (e) { console.warn('title sync', e); }
+}
 function openMemberEditor(id) {
   const isNew = !id; const editable = can.editMembers();
   let m = isNew ? { id: uid('m_'), name: '', age: '', phone: '', note: '', roles: [], type: '팀원', active: true, order: Object.keys(D().members).length } : clone(member(id));
@@ -1384,7 +1438,9 @@ function openMemberEditor(id) {
         <div style="width:34%"><label class="f">또래 (연생)</label><input class="input" id="mAge" inputmode="numeric" maxlength="4" placeholder="예: 02" value="${esc(m.age)}" ${ro}></div>
         <div class="grow"><label class="f">연락처</label><input class="input" id="mPhone" inputmode="tel" placeholder="010-0000-0000" value="${esc(m.phone)}" ${ro}></div>
       </div>
-      <label class="f">비고</label><input class="input" id="mNote" placeholder="예: 팀장, 부팀장, 교환 학생" value="${esc(m.note)}" ${ro}>
+      <label class="f">직책 <span style="font-weight:500">(계정이 있으면 계정 역할도 같이 바뀌어요)</span></label>
+      <select class="input" id="mTitle" ${editable ? '' : 'disabled'}>${[['', '팀원'], ['subleader', '부팀장'], ['leader', '팀장'], ['pastor', '교역자']].map(([v, l]) => `<option value="${v}" ${titleOf(m) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <label class="f">비고</label><input class="input" id="mNote" placeholder="예: 교환 학생, 결혼" value="${esc(TITLE_WORD.test((m.note || '').trim()) ? '' : m.note)}" ${ro}>
       <label class="f">가능 포지션 <span style="font-weight:500">(포지션 선택 시 추천에 사용)</span></label>
       <div class="tagpick" id="mRoles">${ROLE_TAGS.map(t => `<button type="button" class="${m.roles?.includes(t) ? 'on' : ''}" data-t="${t}" ${editable ? '' : 'disabled'}>${t}</button>`).join('')}</div>
       <label class="f">구분</label>
@@ -1406,7 +1462,11 @@ function openMemberEditor(id) {
     m.roles = [...el.querySelectorAll('#mRoles button.on')].map(b => b.dataset.t);
     m.type = el.querySelector('#mType button.on')?.dataset.t || '팀원';
     m.active = $('#mActive', el).classList.contains('on');
-    await store.saveMember(m); closeSheet(el); toast(isNew ? '팀원을 추가했어요' : '저장했어요');
+    const prevTitle = isNew ? '' : titleOf(member(m.id) || m); m.title = $('#mTitle', el).value;
+    await store.saveMember(m); closeSheet(el);
+    let msg = isNew ? '팀원을 추가했어요' : '저장했어요';
+    if (m.title !== prevTitle) msg = await syncAccountRole(m) || msg;
+    toast(msg);
   };
   $('#mDel', el)?.addEventListener('click', async () => {
     const used = Object.values(D().rotations).filter(r => SLOTS.some(s => r[s.k] === m.id) || r.spare?.includes(m.id) || r.absent?.includes(m.id)).length;
@@ -1471,7 +1531,7 @@ function renderSettings() {
 async function changeUserRole(sel) {
   const uid2 = sel.dataset.uid, role = sel.value, name = sel.closest('.li')?.querySelector('b')?.textContent || '';
   if (!await confirmBox(`${name}님의 역할을 ${ROLES[role]}(으)로 바꿀까요?`, '변경')) { loadUserList(); return; }
-  try { await store.setTeamRole(uid2, store.teamId, role); toast(`${ROLES[role]}(으)로 바꿨어요`); } catch (e) { toast('변경 실패: ' + e.message); }
+  try { await store.setTeamRole(uid2, store.teamId, role); syncMemberTitles(true); toast(`${ROLES[role]}(으)로 바꿨어요`); } catch (e) { toast('변경 실패: ' + e.message); }
   loadUserList();
 }
 async function loadUserList() {
@@ -1488,9 +1548,9 @@ async function openBulkUsers() {
   try { existing = await store.listUsers(); } catch {}
   const hasName = new Set(existing.map(u => u.name)), hasId = new Set(existing.map(u => u.loginId));
   const ms = membersSorted().filter(m => m.active);
-  const defRole0 = m => /강도사|전도사|목사|교역자/.test((m.note || '') + m.name) || m.type === '사역자' ? 'pastor' : /부팀장/.test(m.note || '') ? 'subleader' : /팀장/.test(m.note || '') ? 'leader' : 'member';
+  const defRole0 = m => titleOf(m) || (/강도사|전도사|목사/.test(m.name) ? 'pastor' : 'member');
   const defRole = m => roleOpts().includes(defRole0(m)) ? defRole0(m) : 'member';
-  const defOn = m => /팀장|부팀장/.test(m.note || '') || /강도사|전도사|목사/.test(m.name);
+  const defOn = m => !!titleOf(m) || /강도사|전도사|목사/.test(m.name);
   const el = openSheet({
     title: '명단에서 계정 한 번에 만들기', wide: true,
     body: `<p class="muted small" style="margin:-4px 2px 12px">체크한 사람의 계정을 같은 초기 비밀번호로 만들어요. 아이디는 이름(한글)으로 채워뒀고 바꿀 수 있어요.</p>
@@ -1519,7 +1579,7 @@ async function openBulkUsers() {
       try { const how = await store.createUser({ loginId: r.loginId, pw, name: r.name, teams: { [store.teamId]: r.role }, memberIds: { [store.teamId]: r.memberId } }); ok.push(r); log.innerHTML += `<div>✓ ${esc(r.name)} · ${esc(r.loginId)} · ${ROLES[r.role]}${how === 'added' ? ' (기존 계정에 팀 추가)' : ''}</div>`; }
       catch (e) { log.innerHTML += `<div style="color:var(--danger)">✕ ${esc(r.name)}: ${esc(e.message)}</div>`; }
     }
-    $('#buGo', el).disabled = false; loadUserList();
+    $('#buGo', el).disabled = false; loadUserList(); syncMemberTitles(true);
     toast(`${ok.length}개 계정을 만들었어요`);
     if (ok.length) log.innerHTML += `<div style="margin-top:8px"><button class="btn sm" id="buCopy">${I.copy}아이디 목록 복사</button></div>`;
     $('#buCopy', el)?.addEventListener('click', () => copyText(`[SLS 방송팀 관리 시스템 계정]\n${location.origin + location.pathname}\n` + ok.map(r => `${r.name} (${ROLES[r.role]}) 아이디: ${r.loginId}`).join('\n') + `\n초기 비밀번호는 따로 안내드려요. 로그인 후 설정 > 비밀번호 변경에서 바꿔주세요.`, '아이디 목록을 복사했어요'));
@@ -1550,7 +1610,7 @@ function openAddUser() {
     $('#uSave', el).disabled = true;
     try {
       const mid = memberIdByName(name), how = await store.createUser({ loginId, pw, name, teams: { [store.teamId]: role }, memberIds: mid ? { [store.teamId]: mid } : {} });
-      closeSheet(el); toast(how === 'added' ? `이미 있는 '${loginId}' 계정에 이 팀(${ROLES[role]})을 추가했어요` : `${ROLES[role]} 계정을 만들었어요`); loadUserList();
+      closeSheet(el); toast(how === 'added' ? `이미 있는 '${loginId}' 계정에 이 팀(${ROLES[role]})을 추가했어요` : `${ROLES[role]} 계정을 만들었어요`); loadUserList(); syncMemberTitles(true);
     }
     catch (e) { err.textContent = e.message; $('#uSave', el).disabled = false; }
   };
@@ -1769,7 +1829,7 @@ function importJson() {
 
 /* ───────── 이벤트 ───────── */
 const ACT = {
-  tab: v => { ui.tab = v; saveUI(); rerender(); window.scrollTo(0, 0); },
+  tab: v => { ui.tab = v; saveUI(); rerender(); window.scrollTo(0, 0); if (['members', 'settings'].includes(v)) syncMemberTitles(); },
   ym: v => { ui.ym = shiftYM(ui.ym, +v); rerender(); },
   ymPick: () => {
     const years = [...new Set([...allDates().map(d => d.slice(0, 4)), todayISO().slice(0, 4)])].sort();
@@ -1905,7 +1965,7 @@ function hideSplash() { const sp = $('#splash'); if (!sp) return; sp.classList.a
   if (PUSH.configured() && PUSH.supported()) getSW().catch(e => console.warn('sw', e));
   store.subscribe(() => {
     if (!store.user) return;
-    if (store.ready) syncPushTeam();
+    if (store.ready) { syncPushTeam(); if (['members', 'settings'].includes(ui.tab)) syncMemberTitles(); }
     const y = window.scrollY; rerender(); window.scrollTo(0, y);
     if (sheetStack.length && draft) renderEditorBody();
   });
