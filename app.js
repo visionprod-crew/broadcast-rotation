@@ -331,7 +331,33 @@ class FirebaseStore {
       if (n) await b.commit();
     } catch (e) { console.warn('owner setup', e.code || e); }
   }
+  // 전체 관리 화면: 모든 팀의 명단·최근 기록·설정·알림 확인 + 전체 계정을 실시간으로 받음
+  watchAdmin(cb) {
+    const key = this.teams.map(t => t.id).join(',');
+    this.adminCb = cb;
+    if (this.adminUnsubs?.length && this.adminKey === key) return;
+    this.stopAdmin(); this.adminKey = key; this.adminUnsubs = [];
+    const { F } = this, U = this.adminUnsubs, since = addDays(todayISO(), -92), obj = s => { const o = {}; s.forEach(d => o[d.id] = d.data()); return o; };
+    const snap = {}, fire = () => this.adminCb?.(snap, this.adminUsersLive);
+    for (const { id: t } of this.teams) {
+      const S = snap[t] = { members: {}, rotations: {}, settings: { ...DEFAULT_SETTINGS }, acks: {}, _got: 0 };
+      const got = () => { S._got++; fire(); };
+      U.push(F.onSnapshot(this.col('members', t), x => { S.members = obj(x); got(); }, e => { S.error = e.message; fire(); }));
+      U.push(F.onSnapshot(F.query(this.col('rotations', t), F.where('date', '>=', since)), x => { S.rotations = obj(x); got(); }, e => { S.error = e.message; fire(); }));
+      U.push(F.onSnapshot(this.ref('settings', 'main', t), x => {
+        const tn = t !== MAIN_TEAM && this.teams.find(y => y.id === t)?.name;
+        S.settings = { ...DEFAULT_SETTINGS, ...(x.data() || {}), ...(tn ? { teamName: tn } : {}) }; got();
+      }, e => { S.error = e.message; fire(); }));
+      U.push(F.onSnapshot(F.query(this.col('acks', t), F.where('date', '>=', addDays(todayISO(), -21))), x => { S.acks = obj(x); fire(); }, () => {}));
+    }
+    U.push(F.onSnapshot(F.collection(this.db, 'users'), x => {
+      this.adminUsersLive = x.docs.map(d => { const v = d.data(); return { uid: d.id, ...v, teams: v.role === 'owner' ? {} : teamsOf(v), memberIds: memberIdsOf(v) }; });
+      fire();
+    }, e => console.warn('users', e.code)));
+  }
+  stopAdmin() { (this.adminUnsubs || []).forEach(f => f()); this.adminUnsubs = []; this.adminKey = null; }
   enterTeam(t, quiet) {
+    this.stopAdmin();
     this._stopTeam(); this.teamId = t;
     this.user.role = this.user.owner ? 'owner' : this.user.teams[t];
     this.user.memberId = this.user.memberIds[t] || null;
@@ -957,7 +983,7 @@ function confirmBox(msg, okLabel = '확인', danger = false) {
 function rerender() {
   const app = $('#app');
   if (!store.user) { app.innerHTML = renderLogin(); bindLogin(); renderSide(); return; }
-  if (!store.teamId) { document.body.classList.remove('side-on'); $('#side') && ($('#side').innerHTML = ''); app.innerHTML = store.user.owner ? renderAdminHome() : renderTeamChooser(); if (store.user.owner) { bindAdmin(); loadAdminUsers(); if (['home', 'stats', 'roster'].includes(adminTab)) loadAdminSnaps(); } return; }
+  if (!store.teamId) { document.body.classList.remove('side-on'); $('#side') && ($('#side').innerHTML = ''); app.innerHTML = store.user.owner ? renderAdminHome() : renderTeamChooser(); if (store.user.owner) { bindAdmin(); startAdminData(); } return; }
   const st = D().settings;
   const roleCls = store.user.role;
   app.innerHTML = `
@@ -1755,6 +1781,7 @@ function renderTeamChooser() {
 // 메인 관리자 첫 화면: 전체 방송팀 + 전체 계정
 let adminUsers = null, adminQ = '', adminTF = '';   // adminTF: '' 전체 / 팀id / '_none' 팀 없음
 async function loadAdminUsers(force) {
+  if (store.watchAdmin && store.adminUnsubs?.length) return;   // 클라우드: 실시간 연동 중
   if (adminUsers && !force) return;
   try { adminUsers = await store.listAllUsers(); } catch (e) { adminUsers = []; toast('계정 목록을 불러오지 못했어요: ' + e.message); }
   if (!store.teamId && store.user?.owner) { const y = window.scrollY; $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, y); }
@@ -1770,6 +1797,7 @@ function bindAdmin() {
 // ── 전체 관리 (메인·전체 관리자) : 홈(방송팀) / 팀원 명단 / 분석 / 설정 ──
 let adminTab = lsGet('vfc-rotation:adminTab', 'home'), adminSnap = {}, adminSnapAt = 0, adminSnapP = null, rosterTF = '', rosterAll = false;
 async function loadAdminSnaps(force) {
+  if (store.watchAdmin) return startAdminData();   // 클라우드: 실시간 연동 중
   if (adminSnapP) return adminSnapP;
   if (!force && adminSnapAt && Date.now() - adminSnapAt < 5 * 60e3 && store.teams.every(t => adminSnap[t.id])) return;
   adminSnapP = (async () => {
@@ -1780,7 +1808,24 @@ async function loadAdminSnaps(force) {
   await adminSnapP;
   if (!store.teamId && store.user?.owner) redrawAdmin();
 }
-function redrawAdmin() { const y = window.scrollY; $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, y); }
+// 전체 관리 데이터: 클라우드는 실시간 연동, 로컬 모드는 한 번 읽기
+let adminRedrawT = null;
+function startAdminData() {
+  if (store.watchAdmin) {
+    store.watchAdmin((snap, users) => {
+      const ready = Object.values(snap).every(S => S.error || S._got >= 3);
+      if (ready) { adminSnap = snap; adminSnapAt = Date.now(); }
+      if (users) adminUsers = users;
+      clearTimeout(adminRedrawT);
+      adminRedrawT = setTimeout(() => { if (!store.teamId && store.user?.owner) redrawAdmin(); }, 150);
+    });
+  } else { loadAdminUsers(); loadAdminSnaps(); }
+}
+function redrawAdmin() {
+  const y = window.scrollY, f = document.activeElement?.id === 'adQ', pos = f ? document.activeElement.selectionStart : 0;
+  $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, y);
+  if (f) { const n = $('#adQ'); n?.focus(); n?.setSelectionRange(pos, pos); }
+}
 // 팀 하나의 현황 계산
 function teamStats(t, S, users) {
   const today = todayISO(), dow = serviceDowOf(S.settings), mem = S.members || {}, rots = S.rotations || {};
