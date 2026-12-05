@@ -524,7 +524,7 @@ function recentGuests() {
   Object.values(D().rotations).sort((a, b) => b.date.localeCompare(a.date)).forEach(r => [...SLOTS.map(s => r[s.k]), ...(r.spare || []), ...(r.absent || [])].forEach(id => { if (isGuest(id) && !seen.has(id)) seen.set(id, r.date); }));
   return [...seen.keys()].slice(0, 12);
 }
-const membersSorted = () => Object.values(D().members).sort((a, b) => (a.order ?? 999) - (b.order ?? 999) || a.name.localeCompare(b.name, 'ko'));
+const membersSorted = (src = D().members) => Object.values(src).sort((a, b) => (a.order ?? 999) - (b.order ?? 999) || a.name.localeCompare(b.name, 'ko'));
 const rotationsOfMonth = ym => Object.values(D().rotations).filter(r => ymOf(r.date) === ym).sort((a, b) => a.date.localeCompare(b.date));
 const allDates = () => Object.keys(D().rotations).sort();
 
@@ -734,10 +734,10 @@ const POS_NAME = { pd: 'PD', main1: '메인', main2: '메인', cam3: '3번캠', 
 const POS_ORDER = ['PD', '메인', '3번캠', '4번캠', 'PTZ', 'Jib', '자막'];
 const POS_COLOR = { PD: '#e8892b', 메인: '#3a6fd8', '3번캠': '#2c9a6a', '4번캠': '#8b5cf6', PTZ: '#c9a227', Jib: '#e0567f', 자막: '#14a3b8' };
 const addDays = (iso, n) => { const d = parseISO(iso); d.setDate(d.getDate() + n); return toISO(d); };
-function analyze(refDate) {
+function analyze(refDate, rotations = D().rotations) {
   // refDate 이전(당일 제외) 기록 기준: 최근 / 1개월(30일) / 3개월(91일)
   const m1From = addDays(refDate, -30), m3From = addDays(refDate, -91);
-  const rots = Object.values(D().rotations).filter(r => r.date < refDate).sort((a, b) => b.date.localeCompare(a.date));
+  const rots = Object.values(rotations).filter(r => r.date < refDate).sort((a, b) => b.date.localeCompare(a.date));
   const out = {};
   const get = id => out[id] ||= { last: null, m1: { n: 0, c: {}, ab: 0 }, m3: { n: 0, c: {}, ab: 0 } };
   rots.forEach(r => {
@@ -776,9 +776,10 @@ function memberAnalysisHTML(m, a, ref) {
 // 6개월 이전 기록이 필요하면 불러오기 (클라우드 모드)
 const needHist = from => { if (store.cut && from < store.cut && !store.hist) store.ensureHistory(); };
 async function loadAllHistory() { if (store.cut && !store.hist) { toast('지난 기록을 불러오는 중…'); await store.ensureHistory(); } }
-function mountAnalysis(root, refDate, focusDate) {
-  needHist(addDays(refDate, -92));
-  const res = analyze(refDate);
+// src: 다른 팀 기록으로 분석할 때 { members, rotations } (전체 관리 → 분석 → 개인별 분석)
+function mountAnalysis(root, refDate, focusDate, src) {
+  if (!src) needHist(addDays(refDate, -92));
+  const res = analyze(refDate, src?.rotations);
   ui.anSort ||= lsGet('vfc-rotation:anSort', 'recent'); ui.anQ ||= '';
   root.innerHTML = `<div class="muted small" style="margin:0 2px 10px">${focusDate ? `<b style="color:var(--accent)">${dotDate(focusDate)} 편성 기준</b> · ` : ''}${dotDate(refDate)} 이전 기록 · 1개월 ${dotDate(res.m1From).slice(5)}~ · 3개월 ${dotDate(res.m3From).slice(5)}~</div>
     <div class="searchbox">${I.search}<input class="input an-q" placeholder="이름 검색" value="${esc(ui.anQ)}"></div>
@@ -787,7 +788,7 @@ function mountAnalysis(root, refDate, focusDate) {
     <div class="an-list"></div>`;
   const draw = () => {
     const q = ui.anQ, sort = ui.anSort, A = id => res.data[id];
-    let ms = membersSorted().filter(m => (m.active || res.data[m.id]?.m3.n) && (!q || m.name.includes(q)));
+    let ms = membersSorted(src?.members).filter(m => (m.active || res.data[m.id]?.m3.n) && (!q || m.name.includes(q)));
     if (sort === 'rest') ms.sort((a, b) => (A(a.id)?.last?.date || '0').localeCompare(A(b.id)?.last?.date || '0'));
     if (sort === 'recent') ms.sort((a, b) => (A(b.id)?.last?.date || '0').localeCompare(A(a.id)?.last?.date || '0'));
     if (sort === 'many') ms.sort((a, b) => (A(b.id)?.m3.n || 0) - (A(a.id)?.m3.n || 0));
@@ -840,6 +841,12 @@ async function openMemberAnalysis(id) {
           ${h.future ? '<span class="badge">예정</span>' : ''}
         </div>`).join('')}</div>`).join('') : '<div class="card empty">아직 기록이 없어요</div>'}`,
   });
+}
+function openTeamPersonal(t) {
+  const S = adminSnap[t]; if (!S || S.error) return toast('팀 기록을 불러오는 중이에요. 잠시 후 다시 눌러주세요');
+  const ref = addDays(todayISO(), 1);
+  const el = openSheet({ title: `${teamName(t)} · 개인별 분석`, wide: true, body: '<div class="an-root"></div>' });
+  mountAnalysis(el.querySelector('.an-root'), ref, null, S);
 }
 function openAnalysis(refDate, focusDate) {
   const el = openSheet({ title: '팀원 로테이션 분석', wide: true, body: '<div class="an-root"></div>' });
@@ -1808,7 +1815,7 @@ function renderAdminHome() {
       </div>
       ${!ready ? '<div class="card" style="padding:18px;text-align:center" ><span class="muted">팀별 기록을 불러오는 중…</span></div>' : sts.map(({ t, S, st }) => !st ? `<div class="card team-an"><b>${esc(t.name)}</b><div class="err">불러오지 못했어요: ${esc(S?.error || '')}</div></div>` : `
       <div class="card team-an">
-        <div class="ta-hd"><b>${esc(t.name)}</b><span class="muted small">${DOW[st.dow]}요일 예배</span><button class="btn sm ghost" data-act="enterTeam" data-v="${t.id}" style="margin-left:auto">들어가기 ${I.chev}</button></div>
+        <div class="ta-hd"><b>${esc(t.name)}</b><span class="muted small">${DOW[st.dow]}요일 예배</span><button class="btn sm ghost" data-act="adPersonal" data-v="${t.id}" style="margin-left:auto">${I.chart}개인별 분석</button></div>
         <div class="ta-row"><span class="k">다음 예배</span><div class="v"><b>${dotDate(st.next.date).slice(5)}(${DOW[st.dow]})</b> ${nextBadge(st.next)}${st.nextNames.length ? `<div class="small muted" style="margin-top:4px">${st.nextNames.map(esc).join(' · ')}</div>` : ''}</div></div>
         <div class="ta-row"><span class="k">이번 달</span><div class="v">${st.month.days}번 중 <b>${st.month.done}번 배정 완료</b>${st.month.made < st.month.days ? ` · <span style="color:var(--danger)">${st.month.days - st.month.made}번 아직 안 만듦</span>` : ''}
           <div class="bar"><i style="width:${pct(st.month.done, st.month.days)}%"></i></div></div></div>
@@ -2103,6 +2110,7 @@ const ACT = {
 
   adAdd: () => openAdminUserAdd(),
   adTab: v => { adminTab = v; lsSet('vfc-rotation:adminTab', v); $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, 0); if (v === 'home' || v === 'stats') loadAdminSnaps(); },
+  adPersonal: v => openTeamPersonal(v),
   adRefresh: () => { adminSnapAt = 0; redrawAdmin(); loadAdminSnaps(true); },
   adTF: v => { adminTF = v; const y = window.scrollY; $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, y); },
   adEdit: v => openAdminUserEdit(v),
