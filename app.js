@@ -1838,7 +1838,7 @@ function importNames() {
           <div class="li"><div class="grow"><b>이미 있는 날짜 (건너뜀)</b></div><b>${exist.length}건</b></div>
           <div class="li"><div class="grow"><b>명단에 새로 추가할 사람</b><div class="d">${newMembers.map(m => esc(m.name) + (m.active === false ? '(비활동)' : '')).join(', ') || '없음'}</div></div><b>${newMembers.length}명</b></div>
         </div>
-        <p class="muted small" style="margin:10px 2px 0">이름은 명단의 이름과 맞춰 연결해요. 교역자·용병처럼 명단에 없는 이름은 글자 그대로 기록돼요.</p><div class="err" id="inErr"></div>`,
+        <p class="muted small" style="margin:10px 2px 0">이름은 명단의 이름과 맞춰 연결해요. 명단에 없는 사람은 '이름(용병)'으로 기록돼요.</p><div class="err" id="inErr"></div>`,
       foot: `<button class="btn grow" data-close>취소</button><button class="btn primary grow" id="inGo" ${add.length || newMembers.length ? '' : 'disabled'}>가져오기</button>`,
     });
     $('#inGo', el).onclick = async () => {
@@ -1851,7 +1851,7 @@ function importNames() {
           await store.saveMember(nm); ms.push(nm);
         }
         (j.members || []).forEach(m => { const x = find(m.name); if (x) (m.aliases || []).forEach(a => map[a] = x.id); });
-        const idOf = v => !v ? null : /^[gn]:/.test(v) ? v : map[v] || find(v)?.id || 'n:' + v;
+        const idOf = v => !v ? null : /^[gn]:/.test(v) ? v : map[v] || find(v)?.id || GUEST + v;   // 명단에 없는 이름은 용병
         let n = 0;
         for (const r of add) {
           const o = { ...emptyRotation(r.date), memo: r.memo || '' };
