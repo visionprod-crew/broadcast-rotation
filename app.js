@@ -102,7 +102,8 @@ function emptyRotation(date) {
 }
 function normalizeImport(obj) {
   if (!obj || !Array.isArray(obj.members) || !Array.isArray(obj.rotations)) throw new Error('로테이션 백업 파일이 아니에요');
-  const data = { members: {}, rotations: {}, settings: { ...DEFAULT_SETTINGS, ...(obj.settings || {}) } };
+  // 파일에 팀 설정이 없으면 지금 팀 설정(팀 이름 등)을 그대로 둠
+  const data = { members: {}, rotations: {}, settings: { ...DEFAULT_SETTINGS, ...(store?.data?.settings || {}), ...(obj.settings || {}) } };
   obj.members.forEach(m => { if (m.id && m.name) data.members[m.id] = { roles: [], type: '팀원', active: true, age: '', phone: '', note: '', ...m }; });
   obj.rotations.forEach(r => { if (r.date) data.rotations[r.date] = { ...emptyRotation(r.date), ...r }; });
   return data;
@@ -339,7 +340,13 @@ class FirebaseStore {
     U.push(F.onSnapshot(F.query(this.col('rotations'), F.where('date', '>=', cut)), s => {
       const o = { ...(this.hist || {}) }; s.forEach(d => o[d.id] = d.data()); this.data.rotations = o; done();
     }, e => this._err(e)));
-    U.push(F.onSnapshot(this.ref('settings', 'main'), s => { this.data.settings = { ...DEFAULT_SETTINGS, ...(s.data() || {}) }; done(); }, e => this._err(e)));
+    // 새 팀의 이름은 팀 목록(teams) 이름이 기준 — 설정 문서의 이름이 틀어져도 바르게 보이게
+    U.push(F.onSnapshot(this.ref('settings', 'main'), s => {
+      const tn = this.teamId !== MAIN_TEAM && this.teams.find(x => x.id === this.teamId)?.name;
+      this.data.settings = { ...DEFAULT_SETTINGS, ...(s.data() || {}), ...(tn ? { teamName: tn } : {}) };
+      if (tn && s.data()?.teamName !== tn && this.user?.owner) F.setDoc(this.ref('settings', 'main'), { teamName: tn }, { merge: true }).catch(() => {});
+      done();
+    }, e => this._err(e)));
     // 알림 확인 기록은 최근 것만
     U.push(F.onSnapshot(F.query(this.col('acks'), F.where('date', '>=', addDays(todayISO(), -21))), s => { const o = {}; s.forEach(d => o[d.id] = d.data()); this.data.acks = o; this._emit(); }, e => console.warn('acks', e.code)));
   }
@@ -1822,6 +1829,12 @@ function importNames() {
     const f = inp.files[0]; if (!f) return;
     let j; try { j = JSON.parse(await f.text()); } catch { return toast('파일을 읽지 못했어요'); }
     if (j.format !== 'sls-rotation-names' || !Array.isArray(j.rotations)) return toast('이름 기준 기록 파일이 아니에요');
+    openNamesImport(j, f);
+  };
+  inp.click();
+}
+async function openNamesImport(j, f) {
+  {
     await loadAllHistory();
     const base = n => String(n).replace(/\s*(강도사|전도사|목사|교역자)$/, '').trim();
     const ms = Object.values(D().members);
@@ -1829,7 +1842,9 @@ function importNames() {
     const newMembers = (j.members || []).filter(m => m.name && !find(m.name) && !(m.aliases || []).some(a => find(a)));
     const rots = j.rotations.filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.date || ''));
     // 비어 있는 날짜(날짜 채우기로만 만든 것)는 기록으로 채우고, 내용이 있는 날짜는 건너뜀
-    const isBlank = x => !SLOTS.some(sl => x[sl.k]) && !(x.spare || []).length && !(x.absent || []).length && !x.memo;
+    const isBlank = x => !SLOTS.some(sl => x[sl.k]) && !(x.spare || []).length && !(x.absent || []).length && !x.memo
+      // 예전에 잘못 가져와 이름이 그대로 들어간 기록('(삭제된 팀원)'으로 보임)도 다시 채움
+      || SLOTS.some(sl => { const v = x[sl.k]; return v && !/^[gn]:/.test(v) && !D().members[v]; });
     const exist = rots.filter(r => D().rotations[r.date] && !isBlank(D().rotations[r.date])), add = rots.filter(r => !D().rotations[r.date] || isBlank(D().rotations[r.date]));
     const curName = D().settings.teamName || '', fileTeam = j.team || '';
     const key = n => String(n).replace(/\s|예배|방송팀|팀/g, '');
@@ -1874,15 +1889,16 @@ function importNames() {
         closeSheet(el); toast(`로테이션 ${n}건${newMembers.length ? `, 명단 ${newMembers.length}명` : ''}을 가져왔어요`);
       } catch (e) { $('#inErr', el).textContent = '실패: ' + e.message; $('#inGo', el).disabled = false; $('#inGo', el).textContent = '다시 시도'; }
     };
-  };
-  inp.click();
+  }
 }
 function importJson() {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
   inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return;
     try {
-      const data = normalizeImport(JSON.parse(await f.text()));
+      const raw = JSON.parse(await f.text());
+      if (raw?.format === 'sls-rotation-names') { toast('로테이션 기록 파일이라 이름 기준 가져오기로 열어요'); return openNamesImport(raw, f); }
+      const data = normalizeImport(raw);
       if (!await confirmBox(`팀원 ${Object.keys(data.members).length}명, 로테이션 ${Object.keys(data.rotations).length}건으로 현재 데이터를 교체할까요?`, '가져오기', true)) return;
       await store.replaceAll(data); toast('가져오기 완료');
     } catch (e) { toast('가져오기 실패: ' + e.message); }
