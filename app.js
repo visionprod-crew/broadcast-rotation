@@ -413,7 +413,7 @@ class FirebaseStore {
     U.push(F.onSnapshot(F.collection(this.db, 'people'), x => { this.adminPeopleErr = null; this.adminPeopleLive = x.docs.map(d => ({ ...d.data(), id: d.id })); fire(); },
       e => { console.warn('people', e.code); this.adminPeopleErr = e.code || e.message; fire(); }));
   }
-  stopAdmin() { (this.adminUnsubs || []).forEach(f => f()); this.adminUnsubs = []; this.adminKey = null; }
+  stopAdmin() { (this.adminUnsubs || []).forEach(f => f()); this.adminUnsubs = []; this.adminKey = null; this.adminUsersLive = this.adminPeopleLive = undefined; }
   enterTeam(t, quiet) {
     this.stopAdmin();
     this._stopTeam(); this.teamId = t;
@@ -1936,6 +1936,9 @@ function planPeople({ teamIds, members, users, people, join = new Set(), split =
 }
 // 계산한 대로 저장 (한 번에)
 async function runPlan(plan, { split = new Set() } = {}) {
+  // 미리보기 뒤에 다른 사람이 명단을 바꿨으면 멈춤 (겹치는 사람이 생기지 않게)
+  const now = await store.listPeople();
+  if (now.length !== Object.keys(plan.orig).length || now.some(p => !plan.orig[p.id])) throw new Error('그 사이 명단이 바뀌었어요. 미리보기를 다시 열어주세요');
   const ops = [], sizes = {};
   const dismissed = new Set(plan.similar.filter(x => !x.joined).flatMap(x => x.names));
   for (const p of plan.persons) {
@@ -1967,7 +1970,7 @@ const teamName = t => store.teams.find(x => x.id === t)?.name || (t === MAIN_TEA
 function goTeam(t) {
   while (sheetStack.length) closeSheet();
   ui.ym = ymOf(todayISO()); ui.weekDate = null; ui.sideFocus = null; ui.tab = 'month';
-  if (t) store.enterTeam(t); else { adminSnapAt = 0; store.leaveTeam(); }
+  if (t) store.enterTeam(t); else { adminSnapAt = 0; adminSnap = {}; adminUsers = null; adminPeople = null; store.leaveTeam(); }   // 전체 관리로 돌아오면 새로 받은 데이터로만 계산
   window.scrollTo(0, 0);
 }
 function openTeamPicker() {
