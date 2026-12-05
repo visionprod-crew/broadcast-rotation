@@ -958,7 +958,7 @@ function renderLogin() {
   const err = store.authError ? esc(store.authError) : '';
   if (setup || ui.ownerSetup) {
     return `<div class="login"><div class="box">
-      <div class="login-logo"><img src="icons/logo-full.png?v=23" alt="SLS BROADCAST · Location Management System"></div>
+      <div class="login-logo"><picture><source srcset="icons/logo-full.png?v=23" media="(prefers-color-scheme: dark)"><img src="icons/logo-full-dark.png?v=46" alt="SLS BROADCAST · Location Management System"></picture></div>
       <div class="brand">Seoul Light and Salt Church</div>
       <h1>메인 관리자 만들기</h1>
       <p class="muted" style="margin:0 0 18px">처음 한 번만 설정해요. 이 계정으로 팀장·부팀장 계정을 만들 수 있어요.</p>
@@ -973,7 +973,7 @@ function renderLogin() {
       </form></div></div>`;
   }
   return `<div class="login"><div class="box">
-    <div class="login-logo"><img src="icons/logo-full.png?v=23" alt="SLS BROADCAST · Location Management System"></div>
+    <div class="login-logo"><picture><source srcset="icons/logo-full.png?v=23" media="(prefers-color-scheme: dark)"><img src="icons/logo-full-dark.png?v=46" alt="SLS BROADCAST · Location Management System"></picture></div>
       <div class="brand">Seoul Light and Salt Church</div>
     <h1>SLS 방송팀 관리 시스템</h1>
     <p class="muted" style="margin:0 0 18px">방송팀 포지션 관리</p>
@@ -1661,7 +1661,7 @@ function openTeamPicker() {
 function renderTeamChooser() {
   const u = store.user;
   return `<div class="chooser">
-    <div class="ch-hd"><img src="icons/logo-full.png?v=22" alt="SLS BROADCAST"></div>
+    <div class="ch-hd"><picture><source srcset="icons/logo-full.png?v=22" media="(prefers-color-scheme: dark)"><img src="icons/logo-full-dark.png?v=46" alt="SLS BROADCAST"></picture></div>
     <h2>${esc(u.name)}님, 어느 팀으로 들어갈까요?</h2>
     <div class="card list">${store.teams.map(t => `<button class="li" data-act="enterTeam" data-v="${t.id}"><span class="ic">${I.people}</span><div class="grow"><b>${esc(t.name)}</b><div class="d">${ROLES[u.teams[t.id]] || ''}</div></div><span class="muted">${I.chev}</span></button>`).join('')}</div>
     <p class="muted small" style="text-align:center;margin-top:14px">팀 안에서도 위쪽 팀 이름을 눌러 다른 팀으로 바꿀 수 있어요</p>
