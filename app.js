@@ -952,7 +952,7 @@ function confirmBox(msg, okLabel = '확인', danger = false) {
 function rerender() {
   const app = $('#app');
   if (!store.user) { app.innerHTML = renderLogin(); bindLogin(); renderSide(); return; }
-  if (!store.teamId) { document.body.classList.remove('side-on'); $('#side') && ($('#side').innerHTML = ''); app.innerHTML = store.user.owner ? renderAdminHome() : renderTeamChooser(); if (store.user.owner) { bindAdmin(); loadAdminUsers(); if (adminTab === 'home' || adminTab === 'stats') loadAdminSnaps(); } return; }
+  if (!store.teamId) { document.body.classList.remove('side-on'); $('#side') && ($('#side').innerHTML = ''); app.innerHTML = store.user.owner ? renderAdminHome() : renderTeamChooser(); if (store.user.owner) { bindAdmin(); loadAdminUsers(); if (['home', 'stats', 'roster'].includes(adminTab)) loadAdminSnaps(); } return; }
   const st = D().settings;
   const roleCls = store.user.role;
   app.innerHTML = `
@@ -1708,7 +1708,7 @@ function bindAdmin() {
   };
 }
 // ── 전체 관리 (메인·전체 관리자) : 홈(방송팀) / 팀원 명단 / 분석 / 설정 ──
-let adminTab = lsGet('vfc-rotation:adminTab', 'home'), adminSnap = {}, adminSnapAt = 0, adminSnapP = null;
+let adminTab = lsGet('vfc-rotation:adminTab', 'home'), adminSnap = {}, adminSnapAt = 0, adminSnapP = null, rosterTF = '', rosterAll = false;
 async function loadAdminSnaps(force) {
   if (adminSnapP) return adminSnapP;
   if (!force && adminSnapAt && Date.now() - adminSnapAt < 5 * 60e3 && store.teams.every(t => adminSnap[t.id])) return;
@@ -1763,7 +1763,7 @@ function renderAdminHome() {
   const users = (adminUsers || []).filter(u => u.role !== 'owner');
   const inTeam = t => users.filter(u => u.teams[t]);
   const staffLine = t => ['pastor', 'leader', 'subleader'].map(r => { const n = inTeam(t).filter(u => u.teams[t] === r).map(u => esc(u.name)); return n.length ? `${ROLES[r]} ${n.join(', ')}` : ''; }).filter(Boolean).join(' · ') || '<span class="muted">리더 미지정</span>';
-  const tabs = [['home', '방송팀', I.grid || I.cal], ['people', '팀원 명단', I.people], ['stats', '분석', I.chart], ['settings', '설정', I.gear]];
+  const tabs = [['home', '방송팀', I.grid || I.cal], ['roster', '팀원 명단', I.people], ['people', '계정 관리', I.key], ['stats', '분석', I.chart], ['settings', '설정', I.gear]];
   if (!tabs.some(([k]) => k === adminTab)) adminTab = 'home';
   let body = '';
   if (adminTab === 'home') {
@@ -1776,6 +1776,29 @@ function renderAdminHome() {
         <div class="row" style="margin-top:10px"><button class="btn sm primary grow" data-act="enterTeam" data-v="${t.id}">들어가기 ${I.chev}</button><button class="btn sm ghost" data-act="teamRename" data-v="${t.id}">이름 변경</button></div>
       </div>`; }).join('')}</div>
       <div class="row" style="margin-top:8px"><button class="btn grow" data-act="teamAdd">${I.plus}새 팀 만들기</button></div>`;
+  } else if (adminTab === 'roster') {
+    // 각 팀 명단 기준 (계정과 별개)
+    const ready = store.teams.every(t => adminSnap[t.id]);
+    if (rosterTF && !store.teams.some(t => t.id === rosterTF)) rosterTF = '';
+    const all = store.teams.flatMap(t => Object.values(adminSnap[t.id]?.members || {}).map(m => ({ ...m, team: t.id })));
+    const q = adminQ.trim(), tf = rosterTF;
+    const list = all.filter(m => (!tf || m.team === tf) && (rosterAll || m.active !== false) && (!q || m.name.includes(q) || (m.phone || '').includes(q)))
+      .sort((a, b) => (tf ? 0 : store.teams.findIndex(t => t.id === a.team) - store.teams.findIndex(t => t.id === b.team)) || ROLE_ORDER.indexOf(titleOf(a) || 'member') - ROLE_ORDER.indexOf(titleOf(b) || 'member') || (b.active !== false) - (a.active !== false) || a.name.localeCompare(b.name, 'ko'));
+    const cnt = t => Object.values(adminSnap[t]?.members || {}).filter(m => rosterAll || m.active !== false).length;
+    const names = {}; all.filter(m => m.active !== false).forEach(m => (names[m.name] ||= new Set()).add(m.team));
+    const multi = Object.values(names).filter(x => x.size > 1).length;
+    body = `
+      <div class="section-title">팀원 명단 <span class="muted small" style="font-weight:600;margin-left:6px">각 팀 명단 기준 · ${ready ? `${all.filter(m => m.active !== false).length}명${multi ? ` (2팀 이상 ${multi}명)` : ''}` : '불러오는 중…'}</span></div>
+      <div class="cat-chips">${[['', '전체', store.teams.reduce((a, t) => a + cnt(t.id), 0)], ...store.teams.map(t => [t.id, t.name, cnt(t.id)])].map(([v, l, n]) => `<button class="${tf === v ? 'on' : ''}" data-act="rosterTF" data-v="${v}">${esc(l)} <span>${ready ? n : '…'}</span></button>`).join('')}</div>
+      <div class="row" style="gap:8px;margin-bottom:8px"><input class="input grow" id="adQ" placeholder="이름·연락처 검색" value="${esc(adminQ)}"><button class="btn sm ${rosterAll ? 'primary' : 'ghost'}" data-act="rosterAll" style="height:44px;flex:none">${rosterAll ? '비활동 포함' : '활동만'}</button></div>
+      <div class="card list">${!ready ? '<div class="li muted">불러오는 중…</div>' : list.length ? list.map(m => `<div class="li" style="flex-wrap:wrap;${m.active === false ? 'opacity:.5' : ''}">
+        <span class="avatar" style="width:34px;height:34px;border-radius:10px">${esc((m.name || '?')[0])}</span>
+        <div class="grow"><b>${esc(m.name)}</b>${m.age ? ` <span class="muted small">${esc(m.age)}</span>` : ''}${titleOf(m) ? ` <span class="role ${titleOf(m)}" style="font-size:11px">${ROLES[titleOf(m)]}</span>` : ''}${m.active === false ? ' <span class="muted small">비활동</span>' : ''}
+          <div class="d">${tf ? '' : `${esc(teamName(m.team))}${names[m.name]?.size > 1 ? ' · 2팀 이상' : ''} · `}${m.phone ? esc(m.phone) : '연락처 없음'}${m.note && !TITLE_WORD.test(m.note.trim()) ? ` · ${esc(m.note)}` : ''}</div></div>
+        ${m.phone ? `<a class="btn sm ghost" href="tel:${esc(m.phone)}" aria-label="전화">${I.phone}</a>` : ''}
+      </div>`).join('') : '<div class="li muted">해당하는 팀원이 없어요</div>'}</div>
+      ${tf ? `<div class="row" style="margin-top:8px"><button class="btn grow" data-act="rosterEdit" data-v="${tf}">${I.pen}${esc(teamName(tf))} 명단 관리하러 가기</button></div>` : ''}
+      <p class="muted small" style="margin:8px 4px">명단 추가·수정은 각 팀에 들어가서 팀원 탭에서 해요. 로그인 계정은 '계정 관리'에서 따로 관리해요.</p>`;
   } else if (adminTab === 'people') {
     if (adminTF && !adminTF.startsWith('_') && !store.teams.some(t => t.id === adminTF)) adminTF = '';
     const q = adminQ.trim(), tf = adminTF;
@@ -1785,7 +1808,7 @@ function renderAdminHome() {
     const noTeam = users.filter(u => !u.admin && !Object.keys(u.teams).length).length, nAdmin = users.filter(u => u.admin).length;
     const cats = [['', '전체', users.length], ...(nAdmin ? [['_admin', '전체 관리자', nAdmin]] : []), ...store.teams.map(t => [t.id, t.name, inTeam(t.id).length]), ...(noTeam ? [['_none', '팀 없음', noTeam]] : [])];
     body = `
-      <div class="section-title">전체 계정 <span class="muted small" style="font-weight:600">${users.length}명 · 한 사람이 여러 팀을 섬길 수 있어요</span></div>
+      <div class="section-title">계정 관리 <span class="muted small" style="font-weight:600;margin-left:6px">로그인 계정 ${users.length}개 · 한 사람이 여러 팀을 섬길 수 있어요</span></div>
       <div class="cat-chips">${cats.map(([v, l, n]) => `<button class="${tf === v ? 'on' : ''}" data-act="adTF" data-v="${v}">${esc(l)} <span>${n}</span></button>`).join('')}</div>
       <input class="input" id="adQ" placeholder="이름·아이디 검색" value="${esc(adminQ)}" style="margin-bottom:8px">
       <div class="card list" id="adList">${!adminUsers ? '<div class="li muted">불러오는 중…</div>' : list.length ? list.map(u => `<div class="li" style="flex-wrap:wrap">
@@ -2109,7 +2132,10 @@ const ACT = {
   adminHome: () => goTeam(null),
 
   adAdd: () => openAdminUserAdd(),
-  adTab: v => { adminTab = v; lsSet('vfc-rotation:adminTab', v); $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, 0); if (v === 'home' || v === 'stats') loadAdminSnaps(); },
+  adTab: v => { adminTab = v; adminQ = ''; lsSet('vfc-rotation:adminTab', v); $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, 0); if (['home', 'stats', 'roster'].includes(v)) loadAdminSnaps(); },
+  rosterTF: v => { rosterTF = v; redrawAdmin(); },
+  rosterAll: () => { rosterAll = !rosterAll; redrawAdmin(); },
+  rosterEdit: v => { goTeam(v); ui.tab = 'members'; saveUI(); rerender(); },
   adPersonal: v => openTeamPersonal(v),
   adRefresh: () => { adminSnapAt = 0; redrawAdmin(); loadAdminSnaps(true); },
   adTF: v => { adminTF = v; const y = window.scrollY; $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, y); },
