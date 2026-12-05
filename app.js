@@ -959,7 +959,7 @@ function renderLogin() {
   if (setup || ui.ownerSetup) {
     return `<div class="login"><div class="box">
       <div class="login-logo"><img src="icons/logo-full.png?v=23" alt="SLS BROADCAST · Location Management System"></div>
-      <div class="brand">VISION FILM CREW</div>
+      <div class="brand">Seoul Light and Salt Church</div>
       <h1>메인 관리자 만들기</h1>
       <p class="muted" style="margin:0 0 18px">처음 한 번만 설정해요. 이 계정으로 팀장·부팀장 계정을 만들 수 있어요.</p>
       <form id="ownerForm">
@@ -974,7 +974,7 @@ function renderLogin() {
   }
   return `<div class="login"><div class="box">
     <div class="login-logo"><img src="icons/logo-full.png?v=23" alt="SLS BROADCAST · Location Management System"></div>
-      <div class="brand">VISION FILM CREW</div>
+      <div class="brand">Seoul Light and Salt Church</div>
     <h1>SLS 방송팀 관리 시스템</h1>
     <p class="muted" style="margin:0 0 18px">방송팀 포지션 관리</p>
     <form id="loginForm">
