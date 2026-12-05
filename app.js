@@ -1607,6 +1607,7 @@ function renderSettings() {
     <div class="card" style="padding:14px;font-size:13.5px">
       ${store.mode === 'local' ? `<b>로컬 모드</b><div class="muted" style="margin-top:4px">데이터와 계정이 이 기기 브라우저에만 저장돼요. 팀장·부팀장이 각자 폰에서 같은 데이터를 쓰려면 README의 <b>Firebase 연결</b>을 진행해 주세요.</div>` : `<b>클라우드 모드 (Firebase)</b><div class="muted" style="margin-top:4px">모든 기기에서 같은 데이터가 실시간으로 공유돼요.</div>`}
     </div>
+    ${contactHTML()}
     <p class="muted small" style="text-align:center;margin:22px 0 4px">VISION FILM CREW · SLS 방송팀 관리 시스템</p>`;
 }
 async function changeUserRole(sel) {
@@ -1711,6 +1712,16 @@ function openChangePw() {
     try { await store.changePassword($('#p0', el).value, a); closeSheet(el); toast('비밀번호를 바꿨어요'); } catch (x) { e.textContent = x.message; }
   };
 }
+// 설정 맨 아래 문의 안내
+const contactHTML = () => `
+  <div class="section-title">문의</div>
+  <div class="card contact">
+    <div class="ct-h">[계정 및 권한 문의]</div>
+    <div>전체 관리자 · 책임자 : 김은택 목사 <a href="tel:01072181009">010-7218-1009</a></div>
+    <div class="muted small">혹은 각 팀 교역자 및 팀장</div>
+    <div class="ct-h" style="margin-top:12px">[어플리케이션 사용 건의사항 및 버그 문의]</div>
+    <div>메인 관리자 · 개발자 : 김찬혁 <a href="tel:01094799291">010-9479-9291</a></div>
+  </div>`;
 /* ───────── 팀 ───────── */
 const li = (act, ic, title, desc, extra = '') => `<button class="li" data-act="${act}" ${extra}><span class="ic">${ic}</span><div class="grow"><b>${title}</b>${desc ? `<div class="d">${desc}</div>` : ''}</div><span class="muted">${I.chev}</span></button>`;
 const teamName = t => store.teams.find(x => x.id === t)?.name || (t === MAIN_TEAM ? DEFAULT_SETTINGS.teamName : '다른 팀');
@@ -1956,6 +1967,7 @@ function renderAdminHome() {
         <div class="muted small" style="margin-top:6px">역할은 팀마다 따로 정해요. 팀원 명단의 직책과 계정 역할은 서로 연동돼요.</div></div>
       <div class="section-title">내 계정</div>
       <div class="card list">${li('changePw', I.key, '비밀번호 변경', '')}${li('logout', I.logout, '로그아웃', '')}</div>
+      ${contactHTML()}
       <p class="muted small" style="text-align:center;margin:22px 0 4px">Seoul Light and Salt Church · SLS 방송팀 관리 시스템</p>`;
   }
   return `
