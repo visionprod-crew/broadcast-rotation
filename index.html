@@ -6,9 +6,9 @@
 <meta name="theme-color" content="#1c1b1f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="SLS 방송팀">
-<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png?v=37">
-<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=37">
-<link rel="manifest" href="manifest.webmanifest?v=37">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png?v=38">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=38">
+<link rel="manifest" href="manifest.webmanifest?v=38">
 <title>SLS 방송팀 관리 시스템</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <style>
@@ -293,14 +293,20 @@ table.rt td.ab{color:var(--danger);font-size:12px;white-space:normal}
 .view.admin{max-width:900px;margin:0 auto}
 .backbar{display:inline-flex;align-items:center;gap:4px;margin:2px 18px 8px;padding:7px 12px 7px 8px;border:1px solid var(--line);border-radius:99px;background:var(--card);color:var(--ink);font:inherit;font-size:13.5px;font-weight:700;cursor:pointer}
 .backbar svg{width:16px;height:16px}
+.cat-chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.cat-chips::-webkit-scrollbar{display:none}
+.cat-chips button{flex:none;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:99px;padding:7px 12px;font:inherit;font-size:13.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+.cat-chips button span{color:var(--sub);font-weight:600;margin-left:2px}
+.cat-chips button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.cat-chips button.on span{color:inherit;opacity:.7}
 </style>
 </head>
 <body>
-<div id="splash"><div class="sp-in"><div class="sp-text" id="spText"></div><img class="sp-logo" src="icons/logo-full.png?v=37" alt="SLS BROADCAST · Location Management System"></div></div>
+<div id="splash"><div class="sp-in"><div class="sp-text" id="spText"></div><img class="sp-logo" src="icons/logo-full.png?v=38" alt="SLS BROADCAST · Location Management System"></div></div>
 <div id="app"></div>
 <div id="sheets"></div>
-<script src="config.js?v=37"></script>
-<script src="seed.js?v=37"></script>
-<script type="module" src="app.js?v=37"></script>
+<script src="config.js?v=38"></script>
+<script src="seed.js?v=38"></script>
+<script type="module" src="app.js?v=38"></script>
 </body>
 </html>

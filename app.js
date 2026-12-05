@@ -1601,7 +1601,7 @@ function renderTeamChooser() {
   </div>`;
 }
 // 메인 관리자 첫 화면: 전체 방송팀 + 전체 계정
-let adminUsers = null, adminQ = '';
+let adminUsers = null, adminQ = '', adminTF = '';   // adminTF: '' 전체 / 팀id / '_none' 팀 없음
 async function loadAdminUsers(force) {
   if (adminUsers && !force) return;
   try { adminUsers = await store.listAllUsers(); } catch (e) { adminUsers = []; toast('계정 목록을 불러오지 못했어요: ' + e.message); }
@@ -1619,7 +1619,13 @@ function renderAdminHome() {
   const users = (adminUsers || []).filter(u => u.role !== 'owner');
   const inTeam = t => users.filter(u => u.teams[t]);
   const staffLine = t => ['pastor', 'leader', 'subleader'].map(r => { const n = inTeam(t).filter(u => u.teams[t] === r).map(u => esc(u.name)); return n.length ? `${ROLES[r]} ${n.join(', ')}` : ''; }).filter(Boolean).join(' · ') || '<span class="muted">리더 미지정</span>';
-  const q = adminQ.trim(), list = users.filter(u => !q || u.name.includes(q) || u.loginId.includes(q)).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  if (adminTF && adminTF !== '_none' && !store.teams.some(t => t.id === adminTF)) adminTF = '';
+  const q = adminQ.trim(), tf = adminTF;
+  const inTF = u => !tf || (tf === '_none' ? !Object.keys(u.teams).length : u.teams[tf]);
+  const list = users.filter(inTF).filter(u => !q || u.name.includes(q) || u.loginId.includes(q))
+    .sort((a, b) => (tf && tf !== '_none' ? ROLE_ORDER.indexOf(a.teams[tf]) - ROLE_ORDER.indexOf(b.teams[tf]) : 0) || a.name.localeCompare(b.name, 'ko'));
+  const noTeam = users.filter(u => !Object.keys(u.teams).length).length;
+  const cats = [['', '전체', users.length], ...store.teams.map(t => [t.id, t.name, inTeam(t.id).length]), ...(noTeam ? [['_none', '팀 없음', noTeam]] : [])];
   return `
     <header class="topbar">
       <h1><small>메인 관리자 · 전체 관리</small>SLS 방송팀 관리 시스템</h1>
@@ -1636,12 +1642,13 @@ function renderAdminHome() {
       <div class="row" style="margin-top:8px"><button class="btn grow" data-act="teamAdd">${I.plus}새 팀 만들기</button></div>
 
       <div class="section-title">전체 계정 <span class="muted small" style="font-weight:600">${users.length}명 · 한 사람이 여러 팀을 섬길 수 있어요</span></div>
+      <div class="cat-chips">${cats.map(([v, l, n]) => `<button class="${tf === v ? 'on' : ''}" data-act="adTF" data-v="${v}">${esc(l)} <span>${n}</span></button>`).join('')}</div>
       <input class="input" id="adQ" placeholder="이름·아이디 검색" value="${esc(adminQ)}" style="margin-bottom:8px">
       <div class="card list" id="adList">${!adminUsers ? '<div class="li muted">불러오는 중…</div>' : list.length ? list.map(u => `<div class="li" style="flex-wrap:wrap">
         <span class="avatar" style="width:34px;height:34px;border-radius:10px">${esc((u.name || '?')[0])}</span>
         <div class="grow"><b>${esc(u.name)}</b><div class="d">아이디 ${esc(u.loginId)}</div></div>
         <button class="btn sm ghost" data-act="adEdit" data-v="${u.uid}">팀·역할</button><button class="btn sm danger" data-act="adDel" data-v="${u.uid}" data-n="${esc(u.name)}">삭제</button>
-        <div class="tchips">${Object.keys(u.teams).length ? Object.entries(u.teams).map(([t, r]) => `<span class="chip"><span class="role ${r}">${ROLES[r]}</span>${esc(teamName(t))}</span>`).join('') : '<span class="chip absent">팀 없음 · 로그인 불가</span>'}</div>
+        <div class="tchips">${Object.keys(u.teams).length ? Object.entries(u.teams).sort(([a], [b]) => (b === tf) - (a === tf)).map(([t, r]) => `<span class="chip"><span class="role ${r}">${ROLES[r]}</span>${esc(teamName(t))}</span>`).join('') : '<span class="chip absent">팀 없음 · 로그인 불가</span>'}</div>
       </div>`).join('') : '<div class="li muted">계정이 없어요</div>'}</div>
       <div class="row" style="margin-top:8px"><button class="btn grow" data-act="adAdd">${I.plus}계정 만들기</button></div>
       <div class="muted small" style="margin:8px 4px">권한 — <b>교역자·팀장</b>: 로테이션·팀원 편집, 알림, 팀 계정 관리 / <b>부팀장</b>: 로테이션 편집, 알림 / <b>팀원</b>: 보기, 내 포지션 확인, 본인 불참 체크. 역할은 팀마다 따로 정해요.</div>
@@ -1837,6 +1844,7 @@ const ACT = {
   adminHome: () => goTeam(null),
   adminMe: () => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }),
   adAdd: () => openAdminUserAdd(),
+  adTF: v => { adminTF = v; const y = window.scrollY; $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, y); },
   adEdit: v => openAdminUserEdit(v),
   adDel: async (v, el) => {
     if (!await confirmBox(`${el.dataset.n}님의 계정을 삭제할까요?\n모든 팀에서 빠지고 더 이상 로그인할 수 없어요.`, '삭제', true)) return;
