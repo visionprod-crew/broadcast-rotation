@@ -25,12 +25,14 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if isOwner() || (signedIn() && request.auth.uid == uid) || anyLeader();
       allow create: if isOwner() || (leaderEdits(uid)
-        && request.resource.data.keys().hasOnly(['loginId', 'name', 'teams', 'memberIds', 'editTeam', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['loginId', 'name', 'teams', 'memberIds', 'editTeam', 'createdAt', 'pid'])
         && request.resource.data.teams.keys().hasOnly([request.resource.data.editTeam])
         && request.resource.data.get('memberIds', {}).keys().hasOnly([request.resource.data.editTeam])
         && request.resource.data.teams[request.resource.data.editTeam] in grantable(request.resource.data.editTeam));
-      allow update: if isOwner() || (leaderEdits(uid)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['teams', 'memberIds', 'editTeam'])
+      allow update: if isOwner()
+        || (signedIn() && request.auth.uid == uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']))   // 내 이름만
+        || (leaderEdits(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['teams', 'memberIds', 'editTeam', 'name', 'pid'])
         && request.resource.data.teams.diff(resource.data.get('teams', {})).affectedKeys().hasOnly([request.resource.data.editTeam])
         && request.resource.data.get('memberIds', {}).diff(resource.data.get('memberIds', {})).affectedKeys().hasOnly([request.resource.data.editTeam])
         && resource.data.get('teams', {}).get(request.resource.data.editTeam, 'member') in grantable(request.resource.data.editTeam)
@@ -38,6 +40,31 @@ service cloud.firestore {
       allow delete: if isOwner();
     }
     match /teams/{tid} { allow read: if signedIn(); allow write: if isOwner(); }
+
+    // 사람 기록 (한 사람 = 기록 하나): 이름·또래·연락처·비고 + 팀별 역할(teams) + 팀 명단 id(mids) + 로그인 연결
+    // 같은 팀 사람은 볼 수 있고, 교역자·팀장은 자기 팀(editTeam)의 역할·명단 연결만 바꿀 수 있음
+    function personLeader() { return roleIn(request.resource.data.editTeam) in ['pastor', 'leader']; }
+    match /people/{pid} {
+      allow read: if isOwner() || (hasProfile() && resource.data.get('teams', {}).keys().hasAny(myTeams().keys()));
+      allow create: if isOwner() || (personLeader()
+        && request.resource.data.get('teams', {}).keys().hasOnly([request.resource.data.editTeam])
+        && request.resource.data.get('mids', {}).keys().hasOnly([request.resource.data.editTeam])
+        && request.resource.data.teams.get(request.resource.data.editTeam, 'member') in grantable(request.resource.data.editTeam));
+      allow update: if isOwner() || (personLeader()
+        && (resource.data.get('teams', {}).keys().hasAny([request.resource.data.editTeam]) || request.resource.data.get('teams', {}).keys().hasAny([request.resource.data.editTeam]))
+        && request.resource.data.get('teams', {}).diff(resource.data.get('teams', {})).affectedKeys().hasOnly([request.resource.data.editTeam])
+        && request.resource.data.get('mids', {}).diff(resource.data.get('mids', {})).affectedKeys().hasOnly([request.resource.data.editTeam])
+        && resource.data.get('teams', {}).get(request.resource.data.editTeam, 'member') in grantable(request.resource.data.editTeam)
+        && request.resource.data.get('teams', {}).get(request.resource.data.editTeam, 'member') in grantable(request.resource.data.editTeam));
+      allow delete: if isOwner();
+    }
+    // 다른 팀 명단의 사람 정보 사본(이름·또래·연락처·비고·아이디)은 그 사람이 속한 팀의 교역자·팀장도 고칠 수 있음
+    function mirrorEdit(tid) {
+      let d = request.resource.data;
+      return roleIn(d.get('editBy', '')) in ['pastor', 'leader']
+        && d.diff(resource.data).affectedKeys().hasOnly(['name', 'age', 'phone', 'note', 'loginId', 'editBy'])
+        && getAfter(/databases/$(database)/documents/people/$(d.pid)).data.get('teams', {}).keys().hasAll([d.editBy, tid]);
+    }
 
     // 팀원 본인 불참 체크: absent 목록에서 '자기 이름 하나만' 넣거나 뺄 수 있음
     function memberDoc(tid, mid) {
@@ -65,7 +92,7 @@ service cloud.firestore {
       allow create, delete: if staff('main');
       allow update: if staff('main') || (viewer('main') && selfAbsentOnly('main'));
     }
-    match /members/{id} { allow read: if viewer('main'); allow write: if leader('main'); }
+    match /members/{id} { allow read: if viewer('main'); allow create, delete: if leader('main'); allow update: if leader('main') || mirrorEdit('main'); }
     match /settings/{id} { allow read: if viewer('main'); allow write: if isOwner(); }
     match /acks/{id} {
       allow read: if viewer('main');
@@ -79,7 +106,7 @@ service cloud.firestore {
       allow create, delete: if staff(tid);
       allow update: if staff(tid) || (viewer(tid) && selfAbsentOnly(tid));
     }
-    match /teams/{tid}/members/{id} { allow read: if viewer(tid); allow write: if leader(tid); }
+    match /teams/{tid}/members/{id} { allow read: if viewer(tid); allow create, delete: if leader(tid); allow update: if leader(tid) || mirrorEdit(tid); }
     match /teams/{tid}/settings/{id} { allow read: if viewer(tid); allow write: if isOwner(); }
     match /teams/{tid}/acks/{id} {
       allow read: if viewer(tid);
