@@ -1389,7 +1389,7 @@ function renderMembers() {
         <button class="row grow" style="text-align:left;gap:12px" data-act="openMember" data-v="${m.id}">
           <div class="av ${['leader', 'subleader', 'pastor'].includes(titleOf(m)) ? 'leader' : ''}">${esc(m.name[0])}</div>
           <div class="grow">
-            <div class="nm"><span>${esc(m.name)}</span>${m.age ? `<span class="age">${esc(m.age)}또래</span>` : ''}${titleOf(m) ? `<span class="chip warn" style="font-size:11.5px;padding:1px 8px">${ROLES[titleOf(m)]}</span>` : ''}${m.note && !TITLE_WORD.test(m.note.trim()) ? `<span class="chip" style="font-size:11.5px;padding:1px 8px">${esc(m.note)}</span>` : ''}${m.type !== '팀원' ? `<span class="chip tag">${esc(m.type)}</span>` : ''}</div>
+            <div class="nm"><span>${esc(m.name)}</span>${m.age ? `<span class="age">${esc(m.age)}또래</span>` : ''}${titleOf(m) ? `<span class="chip warn" style="font-size:11.5px;padding:1px 8px">${ROLES[titleOf(m)]}</span>` : ''}${m.note && !TITLE_WORD.test(m.note.trim()) ? `<span class="chip" style="font-size:11.5px;padding:1px 8px">${esc(m.note)}</span>` : ''}</div>
             <div class="sub">${m.phone ? esc(m.phone) : '<span style="color:var(--mute)">연락처 없음</span>'} · 올해 ${yearCounts[m.id]?.n || 0}회 ${(m.roles || []).map(t => `<span class="chip tag">${esc(t)}</span>`).join('')}${acctsReady() ? (acctOf(m) ? ` <span class="chip ok" style="font-size:11px;padding:1px 7px">${I.key}${esc(acctOf(m).loginId)}</span>` : ' <span class="chip" style="font-size:11px;padding:1px 7px;opacity:.7">계정 없음</span>') : ''}</div>
           </div>
         </button>
@@ -1503,13 +1503,11 @@ function openMemberEditor(id) {
         <div style="width:34%"><label class="f">또래 (연생)</label><input class="input" id="mAge" inputmode="numeric" maxlength="4" placeholder="예: 02" value="${esc(m.age)}" ${ro}></div>
         <div class="grow"><label class="f">연락처</label><input class="input" id="mPhone" inputmode="tel" placeholder="010-0000-0000" value="${esc(m.phone)}" ${ro}></div>
       </div>
-      <label class="f">직책 <span style="font-weight:500">(계정이 있으면 계정 역할도 같이 바뀌어요)</span></label>
+      <label class="f">직책 <span style="font-weight:500">(교역자도 여기서 · 계정이 있으면 계정 역할도 같이 바뀌어요)</span></label>
       <select class="input" id="mTitle" ${editable ? '' : 'disabled'}>${[['', '팀원'], ['subleader', '부팀장'], ['leader', '팀장'], ['pastor', '교역자']].map(([v, l]) => `<option value="${v}" ${titleOf(m) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <label class="f">비고</label><input class="input" id="mNote" placeholder="예: 교환 학생, 결혼" value="${esc(TITLE_WORD.test((m.note || '').trim()) ? '' : m.note)}" ${ro}>
       <label class="f">가능 포지션 <span style="font-weight:500">(포지션 선택 시 추천에 사용)</span></label>
       <div class="tagpick" id="mRoles">${ROLE_TAGS.map(t => `<button type="button" class="${m.roles?.includes(t) ? 'on' : ''}" data-t="${t}" ${editable ? '' : 'disabled'}>${t}</button>`).join('')}</div>
-      <label class="f">구분</label>
-      <div class="seg" id="mType">${MEMBER_TYPES.map(t => `<button type="button" class="${m.type === t ? 'on' : ''}" data-t="${t}" ${editable ? '' : 'disabled'}>${t}</button>`).join('')}</div>
       <div class="switch"><div><b>활동 중</b><div class="muted small">끄면 비활동으로 분류돼요 (기록은 유지)</div></div><button type="button" class="tgl ${m.active ? 'on' : ''}" id="mActive" ${editable ? '' : 'disabled'}></button></div>
       ${acctHTML}
       ${!isNew && m.phone ? `<div class="row" style="margin-top:14px"><a class="btn grow" href="tel:${esc(m.phone.replace(/\D/g, ''))}">${I.phone}전화</a><a class="btn grow" href="sms:${esc(m.phone.replace(/\D/g, ''))}">문자</a><button class="btn grow" id="mCopy">${I.copy}번호 복사</button></div>` : ''}`,
@@ -1519,7 +1517,6 @@ function openMemberEditor(id) {
   $('#mCopy', el)?.addEventListener('click', () => copyText(m.phone, '번호를 복사했어요'));
   if (!editable) return;
   el.querySelectorAll('#mRoles button').forEach(b => b.onclick = () => b.classList.toggle('on'));
-  el.querySelectorAll('#mType button').forEach(b => b.onclick = () => { el.querySelectorAll('#mType button').forEach(x => x.classList.remove('on')); b.classList.add('on'); });
   $('#mActive', el).onclick = e => e.currentTarget.classList.toggle('on');
   if (isNew && mg) { const n = $('#mName', el), i = $('#maId', el); n.addEventListener('input', () => { if (i && !i.dataset.touched) i.value = n.value.trim().replace(/\s.*$/, ''); }); i?.addEventListener('input', () => { i.dataset.touched = 1; }); }
   $('#maOut', el)?.addEventListener('click', async () => {
@@ -1540,7 +1537,6 @@ function openMemberEditor(id) {
     if (Object.values(D().members).some(x => x.name === m.name && x.id !== m.id)) return toast('같은 이름의 팀원이 이미 있어요');
     m.age = $('#mAge', el).value.trim(); m.phone = fmtPhone($('#mPhone', el).value); m.note = $('#mNote', el).value.trim();
     m.roles = [...el.querySelectorAll('#mRoles button.on')].map(b => b.dataset.t);
-    m.type = el.querySelector('#mType button.on')?.dataset.t || '팀원';
     m.active = $('#mActive', el).classList.contains('on');
     const prevTitle = isNew ? '' : titleOf(member(m.id) || m); m.title = $('#mTitle', el).value;
     await store.saveMember(m); closeSheet(el);
