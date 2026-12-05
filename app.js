@@ -1517,7 +1517,7 @@ function openMemberEditor(id) {
   const ro = editable ? '' : 'readonly';
   const mg = can.manageUsers(), acct = !isNew && mg ? acctOf(m) : null;
   if (mg && !acctsReady()) loadTeamAccts();
-  const acctHTML = !mg ? '' : `<div class="section-title" style="margin-top:18px">${I.key} 로그인 계정</div>${
+  const acctHTML = !mg ? '' : `<div class="section-title" style="margin-top:18px"><span style="display:inline-flex;align-items:center">${I.key}로그인 계정</span></div>${
     !isNew && !acctsReady() ? '<div class="card" style="padding:12px 14px"><span class="muted small">계정 정보를 불러오는 중… 잠시 후 다시 열어주세요</span></div>'
     : acct ? `<div class="card li" style="flex-wrap:wrap;gap:8px"><div class="grow"><b>아이디 ${esc(acct.loginId)}</b> <span class="role ${acct.role}">${ROLES[acct.role]}</span>
         <div class="d">역할은 위 직책과 같이 바뀌어요${Object.keys(acct.teams).length > 1 ? ` · 다른 팀: ${Object.entries(acct.teams).filter(([t]) => t !== store.teamId).map(([t, r]) => `${esc(teamName(t))}(${ROLES[r]})`).join(', ')}` : ''}</div></div>
@@ -1885,7 +1885,7 @@ function openRosterMember(key) {
         <div class="li"><div class="grow"><b>또래 · 연락처</b></div><span>${esc(m.age || '-')} · ${esc(m.phone || '연락처 없음')}</span></div>
         <div class="li"><div class="grow"><b>상태</b></div><span>${m.active === false ? '비활동' : '활동'}${m.note && !TITLE_WORD.test(m.note.trim()) ? ` · ${esc(m.note)}` : ''}</span></div>
       </div>
-      <div class="section-title" style="margin-top:16px">${I.key} 로그인 계정</div>
+      <div class="section-title" style="margin-top:16px"><span style="display:inline-flex;align-items:center">${I.key}로그인 계정</span></div>
       ${u ? `<div class="card li" style="flex-wrap:wrap;gap:8px"><div class="grow"><b>아이디 ${esc(u.loginId)}</b><div class="tchips" style="margin:6px 0 0">${u.admin ? '<span class="chip"><span class="role owner">전체 관리자</span></span>' : ''}${Object.entries(u.teams).map(([tt, r]) => `<span class="chip"><span class="role ${r}">${ROLES[r]}</span>${esc(teamName(tt))}</span>`).join('')}</div></div></div>
         <div class="row" style="margin-top:8px"><button class="btn grow" id="rmEdit">팀·역할 바꾸기</button><button class="btn danger" id="rmDel">계정 삭제</button></div>`
       : `${un ? `<div class="card li" style="flex-wrap:wrap;gap:8px;margin-bottom:8px;border-color:var(--accent)"><div class="grow"><b>같은 이름의 계정 · 아이디 ${esc(un.loginId)}</b><div class="d">${Object.keys(un.teams).length ? '소속: ' + Object.entries(un.teams).map(([tt, r]) => `${esc(teamName(tt))}(${ROLES[r]})`).join(', ') : '어느 팀에도 배정되지 않음'} · 같은 사람이면 이 팀에 연결하세요</div></div><button class="btn sm primary" id="rmLink">이 팀에 연결</button></div>` : ''}<div class="card" style="padding:12px 14px"><div class="muted small" style="margin-bottom:8px">아직 계정이 없어요. 직책(${title ? ROLES[title] : '팀원'})으로 이 팀 계정이 만들어져요.</div>
