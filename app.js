@@ -1519,6 +1519,7 @@ function renderSettings() {
     <div class="card list">
       ${li('exportJson', I.down, '백업 파일 내보내기 (JSON)', '전체 데이터를 파일로 저장')}
       ${li('exportCsv', I.file, '시트 형식으로 내보내기 (CSV)', '엑셀·구글 시트에서 열 수 있어요')}
+      ${can.editMembers() ? li('importNames', I.upload, '로테이션 기록 가져오기 (이름 기준)', '정리된 기록 파일을 더해요 · 이미 있는 날짜는 건너뜀') : ''}
       ${can.owner() ? li('importJson', I.upload, '백업 파일 가져오기', '현재 데이터를 파일 내용으로 교체') : ''}
       ${can.owner() && store.teamId === MAIN_TEAM ? li('resetSeed', I.file, '기존 시트 데이터로 되돌리기', '2026.01~11 원본 로테이션 + 명단') : ''}
     </div>` : ''}
@@ -1814,6 +1815,57 @@ async function exportCsv() {
   downloadBlob(new Blob(['﻿' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' }), `방송팀_로테이션_${todayISO()}.csv`);
   toast('CSV 파일을 저장했어요');
 }
+// 이름으로 적힌 기록 파일 { format: 'sls-rotation-names', members: [...], rotations: [{ date, pd: '이름', ... }] }
+function importNames() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    let j; try { j = JSON.parse(await f.text()); } catch { return toast('파일을 읽지 못했어요'); }
+    if (j.format !== 'sls-rotation-names' || !Array.isArray(j.rotations)) return toast('이름 기준 기록 파일이 아니에요');
+    await loadAllHistory();
+    const base = n => String(n).replace(/\s*(강도사|전도사|목사|교역자)$/, '').trim();
+    const ms = Object.values(D().members);
+    const find = n => ms.find(m => m.name === n) || ms.find(m => base(m.name) === base(n));
+    const newMembers = (j.members || []).filter(m => m.name && !find(m.name) && !(m.aliases || []).some(a => find(a)));
+    const rots = j.rotations.filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.date || ''));
+    const exist = rots.filter(r => D().rotations[r.date]), add = rots.filter(r => !D().rotations[r.date]);
+    const used = new Set(); rots.forEach(r => SLOTS.forEach(sl => { const v = r[sl.k]; if (v && !/^[gn]:/.test(v)) used.add(v); }));
+    const el = openSheet({
+      title: '로테이션 기록 가져오기', wide: true,
+      body: `<p class="muted small" style="margin:-4px 2px 10px">${esc(j.source || f.name)}</p>
+        <div class="card list">
+          <div class="li"><div class="grow"><b>새로 넣을 날짜</b><div class="d">${add.length ? `${dotDate(add[0].date)} ~ ${dotDate(add.at(-1).date)}` : '없음'}</div></div><b>${add.length}건</b></div>
+          <div class="li"><div class="grow"><b>이미 있는 날짜 (건너뜀)</b></div><b>${exist.length}건</b></div>
+          <div class="li"><div class="grow"><b>명단에 새로 추가할 사람</b><div class="d">${newMembers.map(m => esc(m.name) + (m.active === false ? '(비활동)' : '')).join(', ') || '없음'}</div></div><b>${newMembers.length}명</b></div>
+        </div>
+        <p class="muted small" style="margin:10px 2px 0">이름은 명단의 이름과 맞춰 연결해요. 교역자·용병처럼 명단에 없는 이름은 글자 그대로 기록돼요.</p><div class="err" id="inErr"></div>`,
+      foot: `<button class="btn grow" data-close>취소</button><button class="btn primary grow" id="inGo" ${add.length || newMembers.length ? '' : 'disabled'}>가져오기</button>`,
+    });
+    $('#inGo', el).onclick = async () => {
+      $('#inGo', el).disabled = true; $('#inGo', el).textContent = '가져오는 중…';
+      try {
+        let order = ms.length;
+        const map = {};
+        for (const m of newMembers) {
+          const nm = { id: uid('m_'), name: m.name, age: m.age || '', phone: '', note: m.note || '', roles: m.roles || [], type: m.type || '팀원', active: m.active !== false, order: order++, ...(m.title !== undefined ? { title: m.title } : {}) };
+          await store.saveMember(nm); ms.push(nm);
+        }
+        (j.members || []).forEach(m => { const x = find(m.name); if (x) (m.aliases || []).forEach(a => map[a] = x.id); });
+        const idOf = v => !v ? null : /^[gn]:/.test(v) ? v : map[v] || find(v)?.id || 'n:' + v;
+        let n = 0;
+        for (const r of add) {
+          const o = { ...emptyRotation(r.date), memo: r.memo || '' };
+          SLOTS.forEach(sl => o[sl.k] = idOf(r[sl.k]));
+          o.spare = (r.spare || []).map(idOf).filter(Boolean); o.absent = (r.absent || []).map(idOf).filter(Boolean);
+          await store.saveRotation(o); n++;
+          if (n % 10 === 0) $('#inGo', el).textContent = `가져오는 중… ${n}/${add.length}`;
+        }
+        closeSheet(el); toast(`로테이션 ${n}건${newMembers.length ? `, 명단 ${newMembers.length}명` : ''}을 가져왔어요`);
+      } catch (e) { $('#inErr', el).textContent = '실패: ' + e.message; $('#inGo', el).disabled = false; $('#inGo', el).textContent = '다시 시도'; }
+    };
+  };
+  inp.click();
+}
 function importJson() {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
   inp.onchange = async () => {
@@ -1922,6 +1974,7 @@ const ACT = {
   exportJson: () => exportJson(),
   exportCsv: () => exportCsv(),
   importJson: () => importJson(),
+  importNames: () => importNames(),
   resetSeed: async () => { if (!await confirmBox('현재 데이터를 지우고 기존 구글 시트 데이터(2026.01~11 로테이션 + 명단)로 되돌릴까요?\n연락처는 백업 파일 가져오기로 넣을 수 있어요.', '되돌리기', true)) return; await store.replaceAll(seedData()); toast('되돌렸어요'); },
 };
 document.addEventListener('click', e => {
