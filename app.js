@@ -894,6 +894,7 @@ function rerender() {
       <h1>${can.owner() || store.teams.length > 1 ? `<button class="teamsw" data-act="teamPick">${esc(st.teamName)} ▾</button>` : `<small>${esc(st.teamName)}</small>`}SLS 방송팀 관리 시스템</h1>
       <button class="userchip" data-act="me"><span class="avatar">${esc(store.user.name[0] || 'U')}</span>${esc(store.user.name)}${store.user.name !== ROLES[roleCls] ? `<span class="role ${roleCls}">${ROLES[roleCls]}</span>` : ''}</button>
     </header>
+    ${store.user.owner || store.teams.length > 1 ? `<button class="backbar" data-act="adminHome">${I.left}<span>${store.user.owner ? '전체 관리로 돌아가기' : '팀 선택으로 돌아가기'}</span></button>` : ''}
     ${store.mode === 'local' ? `<div class="modebar"><span class="dot"></span>로컬 모드 · 이 기기에만 저장돼요</div>` : `<div class="modebar"><span class="dot on"></span>클라우드 연결됨 · 실시간 공유 중</div>`}
     <main class="view" id="view">${renderView()}</main>
     <nav class="tabbar"><div class="in">
