@@ -50,14 +50,23 @@ const todayISO = () => toISO(new Date());
 const dotDate = s => s.replaceAll('-', '.');
 const dow = s => DOW[parseISO(s).getDay()];
 const ymOf = s => s.slice(0, 7);
+// 팀 예배 요일 (0=일 … 5=금). 설정이 없으면 팀 이름으로 짐작 (금요철야 → 금요일)
+function serviceDow() {
+  const st = store?.data?.settings || {};
+  if (Number.isInteger(st.serviceDow)) return st.serviceDow;
+  const n = st.teamName || '';
+  return /금요/.test(n) ? 5 : /토요/.test(n) ? 6 : /수요/.test(n) ? 3 : 0;
+}
+const svcDayName = () => DOW[serviceDow()] + '요일';
+// 이름은 예전 그대로지만, 팀 예배 요일 기준으로 그 달 날짜들을 돌려줌
 function sundaysOf(ym) {
-  const [y, m] = ym.split('-').map(Number); const out = [];
-  const d = new Date(y, m - 1, 1); while (d.getDay() !== 0) d.setDate(d.getDate() + 1);
+  const [y, m] = ym.split('-').map(Number); const out = [], w = serviceDow();
+  const d = new Date(y, m - 1, 1); while (d.getDay() !== w) d.setDate(d.getDate() + 1);
   while (d.getMonth() === m - 1) { out.push(toISO(d)); d.setDate(d.getDate() + 7); }
   return out;
 }
 function shiftYM(ym, n) { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
-function upcomingSunday() { const d = new Date(); d.setDate(d.getDate() + ((7 - d.getDay()) % 7)); return toISO(d); }
+function upcomingSunday() { const d = new Date(); d.setDate(d.getDate() + ((serviceDow() - d.getDay() + 7) % 7)); return toISO(d); }
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const clone = o => JSON.parse(JSON.stringify(o));
 function fmtPhone(v) {
@@ -997,7 +1006,7 @@ function renderMonth() {
       ${can.editRotation() ? `<button class="btn sm" data-act="addDate">${I.plus}날짜 추가</button>` : ''}
     </div>`;
   if (can.editRotation() && missingSundays.length) {
-    html += `<div class="banner row"><div class="grow">이 달 일요일 중 <b>${missingSundays.length}일</b>이 아직 비어 있어요</div><button class="btn sm primary" data-act="fillSundays">일요일 채우기</button></div>`;
+    html += `<div class="banner row"><div class="grow">이 달 ${svcDayName()} 중 <b>${missingSundays.length}일</b>이 아직 비어 있어요</div><button class="btn sm primary" data-act="fillSundays">${svcDayName()} 채우기</button></div>`;
   }
   if (!rots.length) html += `<div class="card empty">이 달에는 아직 로테이션이 없어요</div>`;
   else if (ui.monthView === 'table') html += renderTable(rots);
@@ -1444,8 +1453,8 @@ function renderSettings() {
     <div class="row" style="margin-top:8px"><button class="btn grow" data-act="addUser">${I.plus}계정 만들기</button><button class="btn grow" data-act="bulkUsers">${I.people}명단에서 한 번에 만들기</button></div>
     <div class="muted small" style="margin:8px 4px">권한 — <b>교역자·팀장</b>: 로테이션·팀원 편집, 알림, 계정 관리 / <b>부팀장</b>: 로테이션 편집, 알림 / <b>팀원</b>: 보기, 내 포지션 확인, 본인 불참 체크</div>` : ''}
     ${can.owner() ? `
-    <div class="section-title">공지 이미지 문구</div>
-    <div class="card list">${li('editTexts', I.pen, '팀 이름 · 카드 제목 · 하단 문구', `${esc(st.teamName)} / ${esc(st.cardTitle)}${st.footer ? ' / ' + esc(st.footer) : ''}`)}</div>` : ''}
+    <div class="section-title">팀 설정</div>
+    <div class="card list">${li('editTexts', I.pen, '팀 이름 · 예배 요일 · 카드 문구', `${svcDayName()} · ${esc(st.teamName)} / ${esc(st.cardTitle)}${st.footer ? ' / ' + esc(st.footer) : ''}`)}</div>` : ''}
     ${can.editRotation() ? `<div class="section-title">데이터</div>
     <div class="card list">
       ${li('exportJson', I.down, '백업 파일 내보내기 (JSON)', '전체 데이터를 파일로 저장')}
@@ -1697,8 +1706,9 @@ async function addTeam() {
 function openEditTexts() {
   const st = D().settings;
   const el = openSheet({
-    title: '공지 이미지 문구',
+    title: '팀 설정',
     body: `<label class="f">팀 이름 (상단·월간 이미지 제목)</label><input class="input" id="tTeam" value="${esc(st.teamName)}">
+      <label class="f">예배 요일 (날짜 채우기·이번 주 기준)</label><select class="input" id="tDow">${DOW.map((d, i) => `<option value="${i}" ${serviceDow() === i ? 'selected' : ''}>${d}요일</option>`).join('')}</select>
       <label class="f">카드 제목 (주간 카드 오른쪽 위)</label><input class="input" id="tCard" value="${esc(st.cardTitle)}">
       <label class="f">하단 문구 (선택)</label><input class="input" id="tFoot" placeholder="예: VISION FILM CREW · 30분 전까지 세팅 완료!" value="${esc(st.footer)}">`,
     foot: `<button class="btn grow" data-close>취소</button><button class="btn primary grow" id="tSave">저장</button>`,
@@ -1706,7 +1716,7 @@ function openEditTexts() {
   $('#tSave', el).onclick = async () => {
     const nm = $('#tTeam', el).value.trim() || DEFAULT_SETTINGS.teamName;
     if (nm !== D().settings.teamName && store.renameTeam) await store.renameTeam(store.teamId, nm);
-    await store.saveSettings({ teamName: nm, cardTitle: $('#tCard', el).value.trim() || DEFAULT_SETTINGS.cardTitle, footer: $('#tFoot', el).value.trim() });
+    await store.saveSettings({ serviceDow: Number($('#tDow', el).value), teamName: nm, cardTitle: $('#tCard', el).value.trim() || DEFAULT_SETTINGS.cardTitle, footer: $('#tFoot', el).value.trim() });
     closeSheet(el); toast('저장했어요');
   };
 }
@@ -1762,7 +1772,7 @@ const ACT = {
   analysis: () => openAnalysis(defaultAnalysisRef()),
   addDate: () => {
     const sug = sundaysOf(ui.ym).find(d => !D().rotations[d]) || `${ui.ym}-01`;
-    const el = openSheet({ title: '날짜 추가', body: `<label class="f">예배 날짜</label><input class="input" type="date" id="nd" value="${sug}"><p class="muted small">일요일 외 특별예배도 추가할 수 있어요.</p>`, foot: `<button class="btn grow" data-close>취소</button><button class="btn primary grow" id="ndGo">다음</button>` });
+    const el = openSheet({ title: '날짜 추가', body: `<label class="f">예배 날짜</label><input class="input" type="date" id="nd" value="${sug}"><p class="muted small">${svcDayName()} 외 특별예배도 추가할 수 있어요.</p>`, foot: `<button class="btn grow" data-close>취소</button><button class="btn primary grow" id="ndGo">다음</button>` });
     $('#ndGo', el).onclick = () => { const d = $('#nd', el).value; if (!d) return; closeSheet(el); ui.ym = ymOf(d); rerender(); D().rotations[d] ? openEditor(d) : openEditor(d, true); };
   },
   fillSundays: async () => { const miss = sundaysOf(ui.ym).filter(d => !D().rotations[d]); for (const d of miss) await store.saveRotation(emptyRotation(d)); toast(`${miss.length}개 날짜를 추가했어요`); },
