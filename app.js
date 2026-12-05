@@ -1828,18 +1828,29 @@ function importNames() {
     const find = n => ms.find(m => m.name === n) || ms.find(m => base(m.name) === base(n));
     const newMembers = (j.members || []).filter(m => m.name && !find(m.name) && !(m.aliases || []).some(a => find(a)));
     const rots = j.rotations.filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.date || ''));
-    const exist = rots.filter(r => D().rotations[r.date]), add = rots.filter(r => !D().rotations[r.date]);
+    // 비어 있는 날짜(날짜 채우기로만 만든 것)는 기록으로 채우고, 내용이 있는 날짜는 건너뜀
+    const isBlank = x => !SLOTS.some(sl => x[sl.k]) && !(x.spare || []).length && !(x.absent || []).length && !x.memo;
+    const exist = rots.filter(r => D().rotations[r.date] && !isBlank(D().rotations[r.date])), add = rots.filter(r => !D().rotations[r.date] || isBlank(D().rotations[r.date]));
+    const curName = D().settings.teamName || '', fileTeam = j.team || '';
+    const key = n => String(n).replace(/\s|예배|방송팀|팀/g, '');
+    const mismatch = fileTeam && key(fileTeam) !== key(curName);
     const used = new Set(); rots.forEach(r => SLOTS.forEach(sl => { const v = r[sl.k]; if (v && !/^[gn]:/.test(v)) used.add(v); }));
     const el = openSheet({
       title: '로테이션 기록 가져오기', wide: true,
       body: `<p class="muted small" style="margin:-4px 2px 10px">${esc(j.source || f.name)}</p>
+        ${mismatch ? `<div class="banner" style="background:var(--danger-soft);border-color:var(--danger);color:var(--danger);margin-bottom:10px">⚠ 이 파일은 <b>${esc(fileTeam)}</b> 기록이에요. 지금 보고 있는 팀은 <b>${esc(curName)}</b>이에요. 팀을 확인해 주세요.</div>` : ''}
         <div class="card list">
           <div class="li"><div class="grow"><b>새로 넣을 날짜</b><div class="d">${add.length ? `${dotDate(add[0].date)} ~ ${dotDate(add.at(-1).date)}` : '없음'}</div></div><b>${add.length}건</b></div>
-          <div class="li"><div class="grow"><b>이미 있는 날짜 (건너뜀)</b></div><b>${exist.length}건</b></div>
+          <div class="li"><div class="grow"><b>이미 있는 날짜 (건너뜀)</b>${exist.length ? `<div class="d">잘못 가져왔다면 아래 버튼으로 이 날짜들을 지울 수 있어요</div>` : ''}</div><b>${exist.length}건</b></div>
           <div class="li"><div class="grow"><b>명단에 새로 추가할 사람</b><div class="d">${newMembers.map(m => esc(m.name) + (m.active === false ? '(비활동)' : '')).join(', ') || '없음'}</div></div><b>${newMembers.length}명</b></div>
         </div>
         <p class="muted small" style="margin:10px 2px 0">이름은 명단의 이름과 맞춰 연결해요. 명단에 없는 사람은 '이름(용병)'으로 기록돼요.</p><div class="err" id="inErr"></div>`,
-      foot: `<button class="btn grow" data-close>취소</button><button class="btn primary grow" id="inGo" ${add.length || newMembers.length ? '' : 'disabled'}>가져오기</button>`,
+      foot: `${exist.length ? `<button class="btn danger" id="inDel">이 날짜 ${exist.length}건 지우기</button>` : ''}<button class="btn grow" data-close>취소</button><button class="btn primary grow" id="inGo" ${(add.length || newMembers.length) && !mismatch ? '' : 'disabled'}>${mismatch ? '팀이 달라요' : '가져오기'}</button>`,
+    });
+    $('#inDel', el)?.addEventListener('click', async () => {
+      if (!await confirmBox(`${curName}에서 이 파일에 있는 날짜 ${exist.length}건의 로테이션을 지울까요?\n(${dotDate(exist[0].date)} ~ ${dotDate(exist.at(-1).date)}) 되돌릴 수 없어요.`, '지우기', true)) return;
+      try { for (const r of exist) await store.deleteRotation(r.date); closeSheet(el); toast(`${exist.length}건을 지웠어요`); }
+      catch (e) { toast('실패: ' + e.message); }
     });
     $('#inGo', el).onclick = async () => {
       $('#inGo', el).disabled = true; $('#inGo', el).textContent = '가져오는 중…';
