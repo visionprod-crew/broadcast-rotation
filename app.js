@@ -139,6 +139,13 @@ class LocalStore {
   async saveMember(m) { this.data.members[m.id] = clone(m); this._save(); }
   async deleteMember(id) { delete this.data.members[id]; this._save(); }
   async saveSettings(s) { this.data.settings = { ...this.data.settings, ...s }; this._save(); }
+  async setSelfAbsent(date, memberId, on) {
+    const r = this.data.rotations[date]; if (!r) throw new Error('해당 날짜가 없어요');
+    const a = new Set(r.absent || []); on ? a.add(memberId) : a.delete(memberId);
+    r.absent = [...a]; r.absentEdit = { memberId, uid: this.user.uid, on, at: Date.now() };
+    r.selfAbsent ||= {}; if (on) r.selfAbsent[memberId] = Date.now(); else delete r.selfAbsent[memberId];
+    this._save();
+  }
   async saveAck(date, memberId) { (this.data.acks ||= {})[`${date}_${memberId}`] = { date, memberId, uid: this.user.uid, at: Date.now() }; this._save(); }
   async replaceAll(d) { this.data = { ...clone(d), acks: this.data.acks || {} }; this._save(); }
 }
@@ -240,6 +247,15 @@ class FirebaseStore {
       (await this.F.getDocs(q)).forEach(d => out.push({ id: d.id, ...d.data() }));
     }
     return out;
+  }
+  async setSelfAbsent(date, memberId, on) {
+    try {
+      await this.F.updateDoc(this.F.doc(this.db, 'rotations', date), {
+        absent: on ? this.F.arrayUnion(memberId) : this.F.arrayRemove(memberId),
+        absentEdit: { memberId, uid: this.user.uid, on, at: Date.now() },
+        [`selfAbsent.${memberId}`]: on ? Date.now() : this.F.deleteField(),
+      });
+    } catch (e) { throw new Error(e.code === 'permission-denied' ? '권한이 없어요. 관리자에게 보안 규칙 업데이트를 요청해주세요' : e.message); }
   }
   async saveAck(date, memberId) {
     try { await this.F.setDoc(this.F.doc(this.db, 'acks', `${date}_${memberId}`), { date, memberId, uid: this.user.uid, at: Date.now() }); }
@@ -811,6 +827,7 @@ function renderSvc(r, isNext, isPast) {
       ${r.notifiedAt && r.changedAt > r.notifiedAt && !isPast ? '<span class="badge" style="background:var(--danger)">알림 후 변경됨</span>' : ''}
       <div class="svc-acts">
       <button class="btn sm ghost" data-act="toWeek" data-v="${r.date}">${I.share}공지</button>
+      ${!can.editRotation() && me && !isPast ? ((r.absent || []).includes(me) ? `<button class="btn sm" data-act="selfAbsent" data-v="${r.date}" style="color:var(--danger)">불참 취소</button>` : `<button class="btn sm ghost" data-act="selfAbsent" data-v="${r.date}">🙅 불참</button>`) : ''}
       ${can.editRotation() ? `<button class="btn sm ghost" data-act="notify" data-v="${r.date}" title="포지션 알림">${I.bell}${r.notifiedAt ? `<span class="small">${notifyTargets(r).filter(id => ackOf(r, id)).length}/${notifyTargets(r).length}</span>` : '알림'}</button>` : ''}
       ${can.editRotation() ? `<button class="btn sm" data-act="edit" data-v="${r.date}">${I.pen}편집</button>` : ''}
     </div></div>
@@ -818,7 +835,7 @@ function renderSvc(r, isNext, isPast) {
     <div class="svc-grid">${cells.join('')}</div>
     <div class="svc-foot">
       <div class="line"><span class="k">예비/휴가</span>${chips(r.spare, 'spare')}</div>
-      <div class="line"><span class="k">불참</span>${chips(r.absent, 'absent')}</div>
+      <div class="line"><span class="k">불참</span>${r.absent?.length ? r.absent.map(id => `<span class="chip absent">${esc(nameOf(id))}${r.selfAbsent?.[id] ? '<small style="opacity:.75;font-weight:500">· 본인</small>' : ''}</span>`).join('') : chips(r.absent, 'absent')}</div>
       ${msgs.length ? `<div class="line">${msgs.map(t => `<span class="chip warn">⚠︎ ${esc(t)}</span>`).join('')}</div>` : ''}
     </div>
   </article>`;
@@ -1403,6 +1420,17 @@ const ACT = {
       const j = await res.json().catch(() => ({}));
       toast(res.ok ? `테스트 알림 ${j.sent}건 보냈어요` : '실패: ' + (j.error || res.status));
     } catch (e) { toast('실패: ' + e.message); }
+  },
+  selfAbsent: async v => {
+    const me = myMemberId(); if (!me) return toast('명단과 연결된 계정이 아니에요. 관리자에게 문의해주세요');
+    const r = D().rotations[v]; if (!r) return;
+    const on = !(r.absent || []).includes(me), ps = positionsOf(r, me), when = `${dotDate(v).slice(5)}(${dow(v)})`;
+    const msg = on
+      ? `${when} 예배에 불참으로 체크할까요?${ps.length ? `\n\n지금 ${ps.join(', ')}에 배정돼 있어요. 체크하면 리더에게 '확인 필요'로 표시돼요.` : ''}`
+      : `${when} 불참 체크를 취소할까요?`;
+    if (!await confirmBox(msg, on ? '불참 체크' : '불참 취소')) return;
+    try { await store.setSelfAbsent(v, me, on); toast(on ? '불참으로 체크했어요' : '불참을 취소했어요'); }
+    catch (e) { toast(e.message); }
   },
   ack: async v => { const me = myMemberId(); if (!me) return toast('명단과 연결된 계정이 아니에요'); try { await store.saveAck(v, me); toast('확인했어요 👍'); } catch (e) { toast(e.message); } },
   addMember: () => openMemberEditor(null),

@@ -15,7 +15,27 @@ service cloud.firestore {
       allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
       allow write: if isOwner();
     }
-    match /rotations/{date} { allow read: if isViewer(); allow write: if isStaff(); }   // 팀원은 보기만
+    // 팀원 본인 불참 체크: absent 목록에서 '자기 이름 하나만' 넣거나 뺄 수 있음
+    function myUser() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function isMe(mid) {
+      return myUser().get('memberId', '') == mid
+        || get(/databases/$(database)/documents/members/$(mid)).data.name == myUser().name;
+    }
+    function selfAbsentOnly() {
+      let before = resource.data.get('absent', []).toSet();
+      let after = request.resource.data.get('absent', []).toSet();
+      let edit = request.resource.data.absentEdit;
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['absent', 'absentEdit', 'selfAbsent'])
+        && edit.uid == request.auth.uid
+        && after.difference(before).union(before.difference(after)) == [edit.memberId].toSet()
+        && request.resource.data.get('selfAbsent', {}).diff(resource.data.get('selfAbsent', {})).affectedKeys().hasOnly([edit.memberId])
+        && isMe(edit.memberId);
+    }
+    match /rotations/{date} {
+      allow read: if isViewer();
+      allow create, delete: if isStaff();
+      allow update: if isStaff() || (isViewer() && selfAbsentOnly());                  // 팀원은 본인 불참만
+    }
     match /members/{id}     { allow read: if isViewer(); allow write: if isLeader(); }
     match /settings/{id}    { allow read: if isViewer(); allow write: if isOwner(); }
     match /pushSubs/{id} {                                                              // 폰 알림 구독 (기기별)
