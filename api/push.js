@@ -18,7 +18,8 @@ async function fsGet(path, idToken) {
   const r = await fetch(`${FS}/${path}`, { headers: { Authorization: `Bearer ${idToken}` } });
   if (!r.ok) return { ok: false, status: r.status };
   const j = await r.json(), f = j.fields || {}, o = {};
-  for (const [k, v] of Object.entries(f)) o[k] = v.stringValue ?? v.integerValue ?? v.booleanValue ?? v.nullValue ?? null;
+  const val = v => v.mapValue ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, val(x)])) : v.stringValue ?? v.integerValue ?? v.booleanValue ?? v.nullValue ?? null;
+  for (const [k, v] of Object.entries(f)) o[k] = val(v);
   return { ok: true, data: o };
 }
 
@@ -75,7 +76,9 @@ module.exports = async (req, res) => {
   const me = await fsGet(`users/${claims.user_id}`, idToken);
   if (!me.ok) return res.status(403).json({ error: `권한 확인 실패 (${me.status})` });
   const isOwner = claims.email === OWNER_EMAIL || me.data.role === 'owner';
-  if (!isOwner && !['pastor', 'leader', 'subleader'].includes(me.data.role)) return res.status(403).json({ error: '교역자·팀장·부팀장만 알림을 보낼 수 있어요' });
+  // 팀별 역할(teams) 중 하나라도 교역자·팀장·부팀장이면 허용 (예전 형식 role도 인정)
+  const roles = [me.data.role, ...Object.values(me.data.teams || {})];
+  if (!isOwner && !roles.some(r => ['pastor', 'leader', 'subleader'].includes(r))) return res.status(403).json({ error: '교역자·팀장·부팀장만 알림을 보낼 수 있어요' });
 
   const v = await fsGet('secrets/vapid', idToken);
   if (!v.ok || !v.data.privateKey) return res.status(500).json({ error: '알림 키가 설정되지 않았어요' });

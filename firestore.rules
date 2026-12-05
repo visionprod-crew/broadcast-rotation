@@ -1,32 +1,52 @@
 rules_version = '2';
-// SLS 방송팀 관리 시스템 — Firestore 보안 규칙
-// ⚠️ OWNER 이메일은 config.js 의 ownerId@loginDomain 과 같아야 합니다. (기본: admin@vfc-rotation.app)
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
     function isOwner() { return signedIn() && request.auth.token.email == 'admin@vfc-rotation.app'; }
     function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
-    function role() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role; }
-    function isViewer() { return isOwner() || (hasProfile() && role() in ['pastor', 'leader', 'subleader', 'member']); }
-    function isStaff() { return isOwner() || (hasProfile() && role() in ['pastor', 'leader', 'subleader']); }
-    function isLeader() { return isOwner() || (hasProfile() && role() in ['pastor', 'leader']); }
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    // 팀별 역할 { 팀id: 역할 } — 예전 형식(role + teamId)은 기존 팀(main)으로 인정
+    function myTeams() { return me().get('teams', me().get('role', '') in ['pastor', 'leader', 'subleader', 'member'] ? { 'main': me().role } : {}); }
+    function roleIn(tid) { return hasProfile() ? myTeams().get(tid, '') : ''; }
+    function viewer(tid) { return isOwner() || roleIn(tid) in ['pastor', 'leader', 'subleader', 'member']; }
+    function staff(tid) { return isOwner() || roleIn(tid) in ['pastor', 'leader', 'subleader']; }
+    function leader(tid) { return isOwner() || roleIn(tid) in ['pastor', 'leader']; }
+    function anyStaff() { return isOwner() || (hasProfile() && myTeams().values().hasAny(['pastor', 'leader', 'subleader'])); }
+    function anyLeader() { return isOwner() || (hasProfile() && myTeams().values().hasAny(['pastor', 'leader'])); }
+    function grantable(tid) { return roleIn(tid) == 'pastor' ? ['pastor', 'leader', 'subleader', 'member'] : ['leader', 'subleader', 'member']; }
 
-    // 계정 관리: 메인 관리자 전부 / 교역자·팀장은 본인 외 계정 (팀장은 교역자 역할을 줄 수 없음)
-    function grantable() { return role() == 'pastor' ? ['pastor', 'leader', 'subleader', 'member'] : ['leader', 'subleader', 'member']; }
-    function leaderMay(uid) { return isLeader() && hasProfile() && request.auth.uid != uid; }
+    // 계정: 메인 관리자는 전부, 교역자·팀장은 자기 팀 역할만 넣고/바꾸고/뺄 수 있음 (editTeam = 바꾸는 팀)
+    function leaderEdits(uid) {
+      let t = request.resource.data.editTeam;
+      return request.auth.uid != uid && roleIn(t) in ['pastor', 'leader'];
+    }
     match /users/{uid} {
-      allow read: if isLeader() || (signedIn() && request.auth.uid == uid);
-      allow create: if isOwner() || (leaderMay(uid) && request.resource.data.role in grantable());
-      allow update: if isOwner() || (leaderMay(uid) && resource.data.role in grantable() && request.resource.data.role in grantable());
-      allow delete: if isOwner() || (leaderMay(uid) && resource.data.role in grantable());
+      allow read: if isOwner() || (signedIn() && request.auth.uid == uid) || anyLeader();
+      allow create: if isOwner() || (leaderEdits(uid)
+        && request.resource.data.keys().hasOnly(['loginId', 'name', 'teams', 'memberIds', 'editTeam', 'createdAt'])
+        && request.resource.data.teams.keys().hasOnly([request.resource.data.editTeam])
+        && request.resource.data.get('memberIds', {}).keys().hasOnly([request.resource.data.editTeam])
+        && request.resource.data.teams[request.resource.data.editTeam] in grantable(request.resource.data.editTeam));
+      allow update: if isOwner() || (leaderEdits(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['teams', 'memberIds', 'editTeam'])
+        && request.resource.data.teams.diff(resource.data.get('teams', {})).affectedKeys().hasOnly([request.resource.data.editTeam])
+        && request.resource.data.get('memberIds', {}).diff(resource.data.get('memberIds', {})).affectedKeys().hasOnly([request.resource.data.editTeam])
+        && resource.data.get('teams', {}).get(request.resource.data.editTeam, 'member') in grantable(request.resource.data.editTeam)
+        && request.resource.data.teams.get(request.resource.data.editTeam, 'member') in grantable(request.resource.data.editTeam));
+      allow delete: if isOwner();
     }
+    match /teams/{tid} { allow read: if signedIn(); allow write: if isOwner(); }
+
     // 팀원 본인 불참 체크: absent 목록에서 '자기 이름 하나만' 넣거나 뺄 수 있음
-    function myUser() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
-    function isMe(mid) {
-      return myUser().get('memberId', '') == mid
-        || get(/databases/$(database)/documents/members/$(mid)).data.name == myUser().name;
+    function memberDoc(tid, mid) {
+      return tid == 'main' ? /databases/$(database)/documents/members/$(mid) : /databases/$(database)/documents/teams/$(tid)/members/$(mid);
     }
-    function selfAbsentOnly() {
+    function isMe(tid, mid) {
+      return me().get('memberIds', {}).get(tid, '') == mid
+        || (tid == 'main' && me().get('memberId', '') == mid)
+        || get(memberDoc(tid, mid)).data.name == me().name;
+    }
+    function selfAbsentOnly(tid) {
       let before = resource.data.get('absent', []).toSet();
       let after = request.resource.data.get('absent', []).toSet();
       let edit = request.resource.data.absentEdit;
@@ -34,25 +54,43 @@ service cloud.firestore {
         && edit.uid == request.auth.uid
         && after.difference(before).union(before.difference(after)) == [edit.memberId].toSet()
         && request.resource.data.get('selfAbsent', {}).diff(resource.data.get('selfAbsent', {})).affectedKeys().hasOnly([edit.memberId])
-        && isMe(edit.memberId);
+        && isMe(tid, edit.memberId);
     }
+
+    // 기존 3시예배 방송팀(main) — 최상위 컬렉션
     match /rotations/{date} {
-      allow read: if isViewer();
-      allow create, delete: if isStaff();
-      allow update: if isStaff() || (isViewer() && selfAbsentOnly());                  // 팀원은 본인 불참만
+      allow read: if viewer('main');
+      allow create, delete: if staff('main');
+      allow update: if staff('main') || (viewer('main') && selfAbsentOnly('main'));
     }
-    match /members/{id}     { allow read: if isViewer(); allow write: if isLeader(); }
-    match /settings/{id}    { allow read: if isViewer(); allow write: if isOwner(); }
-    match /pushSubs/{id} {                                                              // 폰 알림 구독 (기기별)
-      allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
-      allow create, update: if isViewer() && request.resource.data.uid == request.auth.uid;
-      allow delete: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+    match /members/{id} { allow read: if viewer('main'); allow write: if leader('main'); }
+    match /settings/{id} { allow read: if viewer('main'); allow write: if isOwner(); }
+    match /acks/{id} {
+      allow read: if viewer('main');
+      allow create, update: if viewer('main') && request.resource.data.uid == request.auth.uid;
+      allow delete: if staff('main');
     }
-    match /secrets/{id} { allow read: if isStaff(); allow write: if isOwner(); }       // 푸시 서명 키
-    match /acks/{id} {                                                                  // 포지션 알림 '확인했어요'
-      allow read: if isViewer();
-      allow create, update: if isViewer() && request.resource.data.uid == request.auth.uid;
-      allow delete: if isStaff();
+
+    // 새 팀 — teams/{팀}/...
+    match /teams/{tid}/rotations/{date} {
+      allow read: if viewer(tid);
+      allow create, delete: if staff(tid);
+      allow update: if staff(tid) || (viewer(tid) && selfAbsentOnly(tid));
     }
+    match /teams/{tid}/members/{id} { allow read: if viewer(tid); allow write: if leader(tid); }
+    match /teams/{tid}/settings/{id} { allow read: if viewer(tid); allow write: if isOwner(); }
+    match /teams/{tid}/acks/{id} {
+      allow read: if viewer(tid);
+      allow create, update: if viewer(tid) && request.resource.data.uid == request.auth.uid;
+      allow delete: if staff(tid);
+    }
+
+    // 폰 알림 등록 (모든 팀 공용)
+    match /pushSubs/{id} {
+      allow read: if anyStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create, update: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow delete: if anyStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+    match /secrets/{id} { allow read: if anyStaff(); allow write: if isOwner(); }
   }
 }
