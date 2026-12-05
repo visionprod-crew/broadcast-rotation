@@ -75,7 +75,7 @@ module.exports = async (req, res) => {
   // 토큰 검증 + 권한 확인: 호출자의 토큰으로 Firestore를 읽어서 확인 (위조 토큰은 Firestore가 거부)
   const me = await fsGet(`users/${claims.user_id}`, idToken);
   if (!me.ok) return res.status(403).json({ error: `권한 확인 실패 (${me.status})` });
-  const isOwner = claims.email === OWNER_EMAIL || me.data.role === 'owner';
+  const isOwner = claims.email === OWNER_EMAIL || me.data.role === 'owner' || me.data.admin === true;
   // 팀별 역할(teams) 중 하나라도 교역자·팀장·부팀장이면 허용 (예전 형식 role도 인정)
   const roles = [me.data.role, ...Object.values(me.data.teams || {})];
   if (!isOwner && !roles.some(r => ['pastor', 'leader', 'subleader'].includes(r))) return res.status(403).json({ error: '교역자·팀장·부팀장만 알림을 보낼 수 있어요' });

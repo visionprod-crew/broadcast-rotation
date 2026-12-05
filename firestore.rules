@@ -2,7 +2,9 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
-    function isOwner() { return signedIn() && request.auth.token.email == 'admin@vfc-rotation.app'; }
+    function isOwner() {   // 메인 관리자 + 전체 관리자(admin: true) 계정
+      return signedIn() && (request.auth.token.email == 'admin@vfc-rotation.app' || (hasProfile() && me().get('admin', false) == true));
+    }
     function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
     function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
     // 팀별 역할 { 팀id: 역할 } — 예전 형식(role + teamId)은 기존 팀(main)으로 인정
