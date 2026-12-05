@@ -11,9 +11,14 @@ service cloud.firestore {
     function isStaff() { return isOwner() || (hasProfile() && role() in ['pastor', 'leader', 'subleader']); }
     function isLeader() { return isOwner() || (hasProfile() && role() in ['pastor', 'leader']); }
 
+    // 계정 관리: 메인 관리자 전부 / 교역자·팀장은 본인 외 계정 (팀장은 교역자 역할을 줄 수 없음)
+    function grantable() { return role() == 'pastor' ? ['pastor', 'leader', 'subleader', 'member'] : ['leader', 'subleader', 'member']; }
+    function leaderMay(uid) { return isLeader() && hasProfile() && request.auth.uid != uid; }
     match /users/{uid} {
-      allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
-      allow write: if isOwner();
+      allow read: if isLeader() || (signedIn() && request.auth.uid == uid);
+      allow create: if isOwner() || (leaderMay(uid) && request.resource.data.role in grantable());
+      allow update: if isOwner() || (leaderMay(uid) && resource.data.role in grantable() && request.resource.data.role in grantable());
+      allow delete: if isOwner() || (leaderMay(uid) && resource.data.role in grantable());
     }
     // 팀원 본인 불참 체크: absent 목록에서 '자기 이름 하나만' 넣거나 뺄 수 있음
     function myUser() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }

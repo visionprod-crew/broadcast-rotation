@@ -32,7 +32,11 @@ const can = {
   editRotation: () => ['owner', 'pastor', 'leader', 'subleader'].includes(store.user?.role),
   editMembers:  () => ['owner', 'pastor', 'leader'].includes(store.user?.role),
   owner:        () => store.user?.role === 'owner',
+  manageUsers:  () => ['owner', 'pastor', 'leader'].includes(store.user?.role),
 };
+// 내가 만들거나 바꿀 수 있는 역할 (팀장은 교역자 역할은 줄 수 없음)
+const roleOpts = () => store.user?.role === 'leader' ? ['leader', 'subleader', 'member'] : ROLE_OPTS;
+const canManage = u => can.manageUsers() && u.uid !== store.user?.uid && roleOpts().includes(u.role);
 const DEFAULT_SETTINGS = { teamName: '3시예배 방송팀', cardTitle: '3시 방송팀 포지션', footer: '' };
 
 /* ───────── 유틸 ───────── */
@@ -706,7 +710,7 @@ function rerender() {
     </div></nav>
     ${ui.tab === 'members' && can.editMembers() ? `<button class="fab" data-act="addMember" aria-label="팀원 추가">${I.plus}</button>` : ''}`;
   if (ui.tab === 'week') mountWeek();
-  if (ui.tab === 'settings' && can.owner()) loadUserList();
+  if (ui.tab === 'settings' && can.manageUsers()) loadUserList();
   renderSide();
 }
 function renderView() {
@@ -1207,11 +1211,12 @@ function renderSettings() {
       ${li('changePw', I.key, '비밀번호 변경', '')}
       ${li('logout', I.logout, '로그아웃', '')}
     </div>
-    ${can.owner() ? `
-    <div class="section-title">계정 관리 <span class="muted small" style="font-weight:600">메인 관리자 전용</span></div>
+    ${can.manageUsers() ? `
+    <div class="section-title">계정 관리 <span class="muted small" style="font-weight:600">${store.user.role === 'leader' ? '팀장은 교역자 역할을 줄 수 없어요' : ''}</span></div>
     <div class="card list" id="userList"><div class="li muted">불러오는 중…</div></div>
     <div class="row" style="margin-top:8px"><button class="btn grow" data-act="addUser">${I.plus}계정 만들기</button><button class="btn grow" data-act="bulkUsers">${I.people}명단에서 한 번에 만들기</button></div>
-    <div class="muted small" style="margin:8px 4px">권한 — <b>교역자·팀장</b>: 로테이션·팀원 편집, 알림 / <b>부팀장</b>: 로테이션 편집, 알림 / <b>팀원</b>: 보기만 가능, 내 포지션 확인</div>
+    <div class="muted small" style="margin:8px 4px">권한 — <b>교역자·팀장</b>: 로테이션·팀원 편집, 알림, 계정 관리 / <b>부팀장</b>: 로테이션 편집, 알림 / <b>팀원</b>: 보기, 내 포지션 확인, 본인 불참 체크</div>` : ''}
+    ${can.owner() ? `
     <div class="section-title">공지 이미지 문구</div>
     <div class="card list">${li('editTexts', I.pen, '팀 이름 · 카드 제목 · 하단 문구', `${esc(st.teamName)} / ${esc(st.cardTitle)}${st.footer ? ' / ' + esc(st.footer) : ''}`)}</div>` : ''}
     ${can.editRotation() ? `<div class="section-title">데이터</div>
@@ -1238,7 +1243,7 @@ async function loadUserList() {
   try {
     const users = (await store.listUsers()).sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role));
     box.innerHTML = users.map(u => `<div class="li"><span class="avatar" style="width:34px;height:34px;border-radius:10px">${esc((u.name || '?')[0])}</span><div class="grow"><b>${esc(u.name)}</b> <span class="role ${u.role}">${ROLES[u.role]}</span><div class="d">아이디 ${esc(u.loginId)}</div></div>
-      ${u.role !== 'owner' ? `<select class="input role-sel" data-uid="${u.uid}" style="height:34px;width:auto;padding:0 8px;font-size:13px">${ROLE_OPTS.map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${ROLES[r]}</option>`).join('')}</select>${store.mode === 'local' ? `<button class="btn sm ghost" data-act="resetUserPw" data-v="${u.uid}">비번 초기화</button>` : ''}<button class="btn sm danger" data-act="delUser" data-v="${u.uid}" data-n="${esc(u.name)}">삭제</button>` : ''}</div>`).join('');
+      ${canManage(u) ? `<select class="input role-sel" data-uid="${u.uid}" style="height:34px;width:auto;padding:0 8px;font-size:13px">${roleOpts().map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${ROLES[r]}</option>`).join('')}</select>${store.mode === 'local' ? `<button class="btn sm ghost" data-act="resetUserPw" data-v="${u.uid}">비번 초기화</button>` : ''}<button class="btn sm danger" data-act="delUser" data-v="${u.uid}" data-n="${esc(u.name)}">삭제</button>` : ''}</div>`).join('');
       box.querySelectorAll('.role-sel').forEach(x => x.onchange = () => changeUserRole(x));
   } catch (e) { box.innerHTML = `<div class="li muted">계정 목록을 불러오지 못했어요 (${esc(e.message)})</div>`; }
 }
@@ -1247,7 +1252,8 @@ async function openBulkUsers() {
   try { existing = await store.listUsers(); } catch {}
   const hasName = new Set(existing.map(u => u.name)), hasId = new Set(existing.map(u => u.loginId));
   const ms = membersSorted().filter(m => m.active);
-  const defRole = m => /강도사|전도사|목사|교역자/.test((m.note || '') + m.name) || m.type === '사역자' ? 'pastor' : /부팀장/.test(m.note || '') ? 'subleader' : /팀장/.test(m.note || '') ? 'leader' : 'member';
+  const defRole0 = m => /강도사|전도사|목사|교역자/.test((m.note || '') + m.name) || m.type === '사역자' ? 'pastor' : /부팀장/.test(m.note || '') ? 'subleader' : /팀장/.test(m.note || '') ? 'leader' : 'member';
+  const defRole = m => roleOpts().includes(defRole0(m)) ? defRole0(m) : 'member';
   const defOn = m => /팀장|부팀장/.test(m.note || '') || /강도사|전도사|목사/.test(m.name);
   const el = openSheet({
     title: '명단에서 계정 한 번에 만들기', wide: true,
@@ -1256,7 +1262,7 @@ async function openBulkUsers() {
         <input type="checkbox" class="bu-on" ${!done && defOn(m) ? 'checked' : ''} ${done ? 'disabled' : ''} style="width:20px;height:20px;flex:none">
         <div style="width:84px;flex:none;font-size:14px"><b>${esc(m.name)}</b><div class="d">${done ? '계정 있음' : esc(m.note || '')}</div></div>
         <input class="input bu-id" style="height:38px;flex:1;min-width:0;padding:0 8px;font-size:13.5px" value="${esc(m.name.replace(/\s.*$/, ''))}" autocapitalize="off" ${done ? 'disabled' : ''}>
-        <select class="input bu-role" style="height:38px;width:78px;flex:none;padding:0 6px;font-size:13.5px" ${done ? 'disabled' : ''}>${ROLE_OPTS.map(r => `<option value="${r}" ${defRole(m) === r ? 'selected' : ''}>${ROLES[r]}</option>`).join('')}</select>
+        <select class="input bu-role" style="height:38px;width:78px;flex:none;padding:0 6px;font-size:13.5px" ${done ? 'disabled' : ''}>${roleOpts().map(r => `<option value="${r}" ${defRole(m) === r ? 'selected' : ''}>${ROLES[r]}</option>`).join('')}</select>
       </div>`; }).join('')}</div>
       <label class="f">초기 비밀번호 (6자 이상, 모두 동일)</label><input class="input" id="buPw" type="text" autocomplete="off" placeholder="예: 123456">
       <div class="err" id="buErr"></div><div id="buLog" class="small muted"></div>`,
@@ -1287,7 +1293,7 @@ function openAddUser() {
   const el = openSheet({
     title: '계정 만들기',
     body: `
-      <label class="f">역할</label><div class="seg" id="uRole"><button type="button" data-v="pastor">교역자</button><button type="button" class="on" data-v="leader">팀장</button><button type="button" data-v="subleader">부팀장</button><button type="button" data-v="member">팀원</button></div>
+      <label class="f">역할</label><div class="seg" id="uRole">${roleOpts().map(r => `<button type="button" ${r === 'member' ? 'class="on"' : ''} data-v="${r}">${ROLES[r]}</button>`).join('')}</div>
       <label class="f">이름</label><input class="input" id="uName" placeholder="예: 김민" list="memNames">
       <datalist id="memNames">${membersSorted().filter(m => m.active).map(m => `<option value="${esc(m.name)}">`).join('')}</datalist>
       <label class="f">아이디 (한글·영문·숫자 2~20자)</label><input class="input" id="uId" autocapitalize="off" placeholder="예: 김민">
