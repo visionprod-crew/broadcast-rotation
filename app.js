@@ -933,7 +933,7 @@ function renderLogin() {
     <div class="login-logo"><img src="icons/logo-full.png?v=23" alt="SLS BROADCAST · Location Management System"></div>
       <div class="brand">VISION FILM CREW</div>
     <h1>SLS 방송팀 관리 시스템</h1>
-    <p class="muted" style="margin:0 0 18px">${esc(D().settings.teamName)} 포지션 관리</p>
+    <p class="muted" style="margin:0 0 18px">방송팀 포지션 관리</p>
     <form id="loginForm">
       <label class="f">아이디</label><input class="input" name="id" autocapitalize="off" autocomplete="username" required>
       <label class="f">비밀번호</label><input class="input" type="password" name="pw" autocomplete="current-password" required>
