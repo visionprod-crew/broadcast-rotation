@@ -983,6 +983,7 @@ function confirmBox(msg, okLabel = '확인', danger = false) {
 /* ───────── 렌더 ───────── */
 function rerender() {
   const app = $('#app');
+  if (store.teamId && ui.tab === 'members' && document.activeElement?.id === 'memq' && $('#memBody')) { patchFrom(renderMembers(), 'memBody'); return; }   // 검색 중엔 목록만
   if (composing && app.contains(document.activeElement)) { renderAfterIME = true; return; }   // 한글 조합 중엔 미룸
   if (!store.user) { app.innerHTML = renderLogin(); bindLogin(); renderSide(); return; }
   if (!store.teamId) { document.body.classList.remove('side-on'); $('#side') && ($('#side').innerHTML = ''); app.innerHTML = store.user.owner ? renderAdminHome() : renderTeamChooser(); if (store.user.owner) { bindAdmin(); startAdminData(); } return; }
@@ -1412,6 +1413,7 @@ function renderMembers() {
     <div class="row" style="margin:6px 0 12px"><div style="font-size:22px;font-weight:800;letter-spacing:-.02em" class="grow">팀원 명단</div><span class="muted small">${all.length}명</span>${can.editMembers() ? `<button class="btn sm ghost" data-act="bulkMembers" style="margin-left:8px">${I.people}한 번에 추가</button>` : ''}${can.manageUsers() ? `<button class="btn sm ghost" data-act="bulkUsers" style="margin-left:6px">${I.key}계정 만들기</button>` : ''}</div>
     <div class="searchbox">${I.search}<input class="input" id="memq" placeholder="이름·연락처 검색" value="${esc(q)}"></div>
     <div class="seg" style="margin-bottom:12px">${[['active', '활동'], ['off', '비활동'], ['all', '전체']].map(([k, l]) => `<button class="${ui.memFilter === k ? 'on' : ''}" data-act="memf" data-v="${k}">${l} ${n(k)}</button>`).join('')}</div>
+    <div id="memBody">
     <div class="card list">${list.map(m => `
       <div class="mem ${m.active ? '' : 'off'}">
         <button class="row grow" style="text-align:left;gap:12px" data-act="openMember" data-v="${m.id}">
@@ -1430,7 +1432,8 @@ function renderMembers() {
     ${can.manageUsers() && orphanAccts().length ? `<div class="section-title">명단에 없는 계정 <span class="muted small" style="font-weight:600;margin-left:6px">${orphanAccts().length}개 · 명단에 추가하거나 팀에서 빼주세요</span></div>
     <div class="card list">${orphanAccts().map(u => `<div class="li" style="flex-wrap:wrap"><div class="grow"><b>${esc(u.name)}</b> <span class="role ${u.role}">${ROLES[u.role]}</span><div class="d">아이디 ${esc(u.loginId)}</div></div>
       ${can.editMembers() ? `<button class="btn sm ghost" data-act="orphanAdd" data-v="${u.uid}">명단에 추가</button>` : ''}${canManage(u) ? `<button class="btn sm danger" data-act="delUser" data-v="${u.uid}" data-n="${esc(u.name)}">팀에서 빼기</button>` : ''}</div>`).join('')}</div>` : ''}
-    ${can.manageUsers() ? `<div class="muted small" style="margin:10px 4px">${I.key} 표시는 로그인 계정이 있는 팀원이에요. 팀원 <b>수정</b>에서 계정을 만들거나 뺄 수 있고, 직책을 바꾸면 계정 역할도 같이 바뀌어요.</div>` : ''}`;
+    ${can.manageUsers() ? `<div class="muted small" style="margin:10px 4px">${I.key} 표시는 로그인 계정이 있는 팀원이에요. 팀원 <b>수정</b>에서 계정을 만들거나 뺄 수 있고, 직책을 바꾸면 계정 역할도 같이 바뀌어요.</div>` : ''}
+    </div>`;
 }
 // ── 팀원 명단 ↔ 로그인 계정 (교역자·팀장·관리자) ──
 let teamAccts = null, teamAcctsFor = null, teamAcctsP = null, allAccts = [];
@@ -1827,6 +1830,7 @@ function startAdminData() {
   } else { loadAdminUsers(); loadAdminSnaps(); }
 }
 function redrawAdmin() {
+  if (document.activeElement?.id === 'adQ' && $('#adBody')) { patchFrom(renderAdminHome(), 'adBody'); return; }   // 검색 중엔 목록만
   if (composing) { adminAfterIME = true; return; }
   const y = window.scrollY, f = document.activeElement?.id === 'adQ', pos = f ? document.activeElement.selectionStart : 0;
   $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, y);
@@ -1946,6 +1950,7 @@ function renderAdminHome() {
       <div class="section-title">팀원 명단 <span class="muted small" style="font-weight:600;margin-left:6px">각 팀 명단 기준 · ${ready ? `${all.filter(m => m.active !== false).length}명${multi ? ` (2팀 이상 ${multi}명)` : ''}` : '불러오는 중…'}</span></div>
       <div class="cat-chips">${[['', '전체', store.teams.reduce((a, t) => a + cnt(t.id), 0)], ...store.teams.map(t => [t.id, t.name, cnt(t.id)])].map(([v, l, n]) => `<button class="${tf === v ? 'on' : ''}" data-act="rosterTF" data-v="${v}">${esc(l)} <span>${ready ? n : '…'}</span></button>`).join('')}</div>
       <div class="row" style="gap:8px;margin-bottom:8px"><input class="input grow" id="adQ" placeholder="이름·연락처 검색" value="${esc(adminQ)}"><button class="btn sm ${rosterAll ? 'primary' : 'ghost'}" data-act="rosterAll" style="height:44px;flex:none">${rosterAll ? '비활동 포함' : '활동만'}</button></div>
+      <div id="adBody">
       <div class="card list">${!ready ? '<div class="li muted">불러오는 중…</div>' : list.length ? list.map(m => `<div class="li" style="flex-wrap:wrap;${m.active === false ? 'opacity:.5' : ''}">
         <span class="avatar" style="width:34px;height:34px;border-radius:10px">${esc((m.name || '?')[0])}</span>
         <div class="grow"><b>${esc(m.name)}</b>${m.age ? ` <span class="muted small">${esc(m.age)}</span>` : ''}${titleOf(m) ? ` <span class="role ${titleOf(m)}" style="font-size:11px">${ROLES[titleOf(m)]}</span>` : ''}${m.active === false ? ' <span class="muted small">비활동</span>' : ''}
@@ -1962,7 +1967,8 @@ function renderAdminHome() {
       </div>`).join('') : '<div class="li muted">없어요 · 모든 계정이 명단과 연결돼 있어요</div>'}</div>
       <div class="row" style="margin-top:8px"><button class="btn grow" data-act="adAdd">${I.plus}계정 만들기 (전체 관리자 등)</button></div>`; })() : ''}
       ${tf ? `<div class="row" style="margin-top:8px"><button class="btn grow" data-act="rosterEdit" data-v="${tf}">${I.pen}${esc(teamName(tf))} 명단 관리하러 가기</button></div>` : ''}
-      <p class="muted small" style="margin:8px 4px">팀원 <b>관리</b>에서 로그인 계정을 만들고, 팀·역할을 바꿀 수 있어요. 명단 정보(연락처 등) 수정은 그 팀에 들어가서 해요.</p>`;
+      <p class="muted small" style="margin:8px 4px">팀원 <b>관리</b>에서 로그인 계정을 만들고, 팀·역할을 바꿀 수 있어요. 명단 정보(연락처 등) 수정은 그 팀에 들어가서 해요.</p>
+      </div>`;
   } else if (adminTab === 'people') {
     if (adminTF && !adminTF.startsWith('_') && !store.teams.some(t => t.id === adminTF)) adminTF = '';
     const q = adminQ.trim(), tf = adminTF;
@@ -1975,12 +1981,12 @@ function renderAdminHome() {
       <div class="section-title">계정 관리 <span class="muted small" style="font-weight:600;margin-left:6px">로그인 계정 ${users.length}개 · 한 사람이 여러 팀을 섬길 수 있어요</span></div>
       <div class="cat-chips">${cats.map(([v, l, n]) => `<button class="${tf === v ? 'on' : ''}" data-act="adTF" data-v="${v}">${esc(l)} <span>${n}</span></button>`).join('')}</div>
       <input class="input" id="adQ" placeholder="이름·아이디 검색" value="${esc(adminQ)}" style="margin-bottom:8px">
-      <div class="card list" id="adList">${!adminUsers ? '<div class="li muted">불러오는 중…</div>' : list.length ? list.map(u => `<div class="li" style="flex-wrap:wrap">
+      <div id="adBody"><div class="card list" id="adList">${!adminUsers ? '<div class="li muted">불러오는 중…</div>' : list.length ? list.map(u => `<div class="li" style="flex-wrap:wrap">
         <span class="avatar" style="width:34px;height:34px;border-radius:10px">${esc((u.name || '?')[0])}</span>
         <div class="grow"><b>${esc(u.name)}</b><div class="d">아이디 ${esc(u.loginId)}</div></div>
         <button class="btn sm ghost" data-act="adEdit" data-v="${u.uid}">팀·역할</button><button class="btn sm danger" data-act="adDel" data-v="${u.uid}" data-n="${esc(u.name)}">삭제</button>
         <div class="tchips">${u.admin ? '<span class="chip"><span class="role owner">전체 관리자</span>모든 팀·계정 관리</span>' : ''}${Object.keys(u.teams).length ? Object.entries(u.teams).sort(([a], [b]) => (b === tf) - (a === tf)).map(([t, r]) => `<span class="chip"><span class="role ${r}">${ROLES[r]}</span>${esc(teamName(t))}</span>`).join('') : u.admin ? '' : '<span class="chip absent">팀 없음 · 로그인 불가</span>'}</div>
-      </div>`).join('') : '<div class="li muted">계정이 없어요</div>'}</div>
+      </div>`).join('') : '<div class="li muted">계정이 없어요</div>'}</div></div>
       <div class="row" style="margin-top:8px"><button class="btn grow" data-act="adAdd">${I.plus}계정 만들기</button></div>`;
   } else if (adminTab === 'stats') {
     const ready = store.teams.every(t => adminSnap[t.id]);
@@ -2343,9 +2349,11 @@ document.addEventListener('click', e => {
 });
 // 검색창: 한글 입력(조합) 중에는 화면을 다시 그리지 않음 — 다시 그리면 'ㄱㅣㅁ'처럼 글자가 깨짐
 let composing = false, renderAfterIME = false, adminAfterIME = false;
+// 검색할 때는 입력창은 그대로 두고 목록만 바꿈 (빠르게 쳐도 글자가 빠지지 않게)
+function patchFrom(html, id) { const tmp = document.createElement('div'); tmp.innerHTML = html; const src = tmp.querySelector('#' + id), dst = $('#' + id); if (src && dst) dst.innerHTML = src.innerHTML; }
 function applySearch(t) {
-  if (t.id === 'memq') { ui.memQuery = t.value; const pos = t.selectionStart; rerender(); const i = $('#memq'); i?.focus(); i?.setSelectionRange(pos, pos); }
-  if (t.id === 'adQ') { adminQ = t.value; redrawAdmin(); }
+  if (t.id === 'memq') { ui.memQuery = t.value; patchFrom(renderMembers(), 'memBody'); }
+  if (t.id === 'adQ') { adminQ = t.value; patchFrom(renderAdminHome(), 'adBody'); }
 }
 document.addEventListener('compositionstart', () => { composing = true; }, true);
 document.addEventListener('compositionend', e => {
@@ -2354,10 +2362,7 @@ document.addEventListener('compositionend', e => {
   if (renderAfterIME) { renderAfterIME = false; rerender(); }
   if (adminAfterIME) { adminAfterIME = false; redrawAdmin(); }
 }, true);
-document.addEventListener('input', e => {
-  if (e.isComposing || composing) return;
-  applySearch(e.target);
-});
+document.addEventListener('input', e => applySearch(e.target));
 
 /* ───────── 로딩 화면 (로고 + 환영 문구) ───────── */
 const ROLE_TITLE = { pastor: '교역자', leader: '팀장', subleader: '부팀장' };
