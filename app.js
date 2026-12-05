@@ -1310,7 +1310,7 @@ function renderMembers() {
   const list = all.filter(f).filter(m => !q || m.name.includes(q) || (m.phone || '').includes(q));
   const n = k => all.filter({ all: () => true, active: m => m.active, off: m => !m.active }[k]).length;
   return `
-    <div class="row" style="margin:6px 0 12px"><div style="font-size:22px;font-weight:800;letter-spacing:-.02em" class="grow">팀원 명단</div><span class="muted small">${all.length}명</span></div>
+    <div class="row" style="margin:6px 0 12px"><div style="font-size:22px;font-weight:800;letter-spacing:-.02em" class="grow">팀원 명단</div><span class="muted small">${all.length}명</span>${can.editMembers() ? `<button class="btn sm ghost" data-act="bulkMembers" style="margin-left:8px">${I.people}한 번에 추가</button>` : ''}</div>
     <div class="searchbox">${I.search}<input class="input" id="memq" placeholder="이름·연락처 검색" value="${esc(q)}"></div>
     <div class="seg" style="margin-bottom:12px">${[['active', '활동'], ['off', '비활동'], ['all', '전체']].map(([k, l]) => `<button class="${ui.memFilter === k ? 'on' : ''}" data-act="memf" data-v="${k}">${l} ${n(k)}</button>`).join('')}</div>
     <div class="card list">${list.map(m => `
@@ -1328,6 +1328,40 @@ function renderMembers() {
           ${m.phone ? `<a class="callbtn" href="tel:${esc(m.phone.replace(/\D/g, ''))}" aria-label="전화">${I.phone}</a>` : ''}
         </div>
       </div>`).join('') || '<div class="empty">해당하는 팀원이 없어요</div>'}</div>`;
+}
+// '유채현04', '전우진05 성도', '은혜' 처럼 한 줄(또는 쉼표)에 한 명씩 → 이름 / 또래 / 비고
+function parseMemberLines(txt) {
+  return txt.split(/[\n,]+/).map(x => x.trim()).filter(Boolean).map(x => {
+    const m = x.match(/^([^\d(]+?)\s*(\d{4}|\d{2})?(?:\s+(.*))?$/) || [, x, '', ''];
+    return { name: m[1].trim(), age: (m[2] || '').slice(-2), note: (m[3] || '').replace(/^[·\-\s]+/, '').trim() };
+  }).filter(r => r.name);
+}
+function openBulkMembers() {
+  const el = openSheet({
+    title: '명단 한 번에 추가', wide: true,
+    body: `<p class="muted small" style="margin:-4px 2px 10px">한 줄에 한 명씩 <b>이름+또래</b>로 적어주세요. 예: <b>유채현04</b>, <b>전우진05 성도</b>(뒤 글자는 비고), <b>은혜</b>(또래 없음). 연락처 등은 나중에 각자 수정할 수 있어요.</p>
+      <textarea class="input" id="bmTxt" rows="8" style="height:auto;padding:10px;line-height:1.5" placeholder="유채현04&#10;이종원98&#10;은혜"></textarea>
+      <div id="bmPrev" style="margin-top:10px"></div><div class="err" id="bmErr"></div>`,
+    foot: `<button class="btn grow" data-close>취소</button><button class="btn primary grow" id="bmGo" disabled>추가</button>`,
+  });
+  const names = new Set(Object.values(D().members).map(m => m.name));
+  let rows = [];
+  const prev = () => {
+    rows = parseMemberLines($('#bmTxt', el).value);
+    $('#bmPrev', el).innerHTML = rows.length ? `<div class="muted small" style="margin:0 2px 6px">${rows.length}명 · 이미 명단에 있는 이름은 건너뛰어요</div><div class="card list">${rows.map(r => `<div class="li" style="gap:10px;${names.has(r.name) ? 'opacity:.45' : ''}"><b style="min-width:70px">${esc(r.name)}</b><span class="muted small">${r.age ? r.age + '또래' : '또래 없음'}${r.note ? ' · ' + esc(r.note) : ''}${names.has(r.name) ? ' · 이미 있음' : ''}</span></div>`).join('')}</div>` : '';
+    const n = rows.filter(r => !names.has(r.name)).length;
+    $('#bmGo', el).disabled = !n; $('#bmGo', el).textContent = n ? `${n}명 추가` : '추가';
+  };
+  $('#bmTxt', el).oninput = prev;
+  $('#bmGo', el).onclick = async () => {
+    const add = rows.filter((r, i) => !names.has(r.name) && rows.findIndex(x => x.name === r.name) === i);
+    $('#bmGo', el).disabled = true;
+    let order = Object.keys(D().members).length, ok = 0;
+    try {
+      for (const r of add) { await store.saveMember({ id: uid('m_'), name: r.name, age: r.age, phone: '', note: r.note, roles: [], type: '팀원', active: true, order: order++ }); ok++; }
+      closeSheet(el); toast(`${ok}명을 명단에 추가했어요`);
+    } catch (e) { $('#bmErr', el).textContent = `${ok}명 추가 후 실패: ${e.message}`; $('#bmGo', el).disabled = false; }
+  };
 }
 function openMemberEditor(id) {
   const isNew = !id; const editable = can.editMembers();
@@ -1773,6 +1807,7 @@ const ACT = {
   },
   ack: async v => { const me = myMemberId(); if (!me) return toast('명단과 연결된 계정이 아니에요'); try { await store.saveAck(v, me); toast('확인했어요 👍'); } catch (e) { toast(e.message); } },
   addMember: () => openMemberEditor(null),
+  bulkMembers: () => openBulkMembers(),
   me: () => { ui.tab = 'settings'; saveUI(); rerender(); },
   changePw: () => openChangePw(),
   logout: async () => { if (!await confirmBox('로그아웃할까요?', '로그아웃')) return; await store.logout(); rerender(); },
