@@ -54,8 +54,9 @@ const dotDate = s => s.replaceAll('-', '.');
 const dow = s => DOW[parseISO(s).getDay()];
 const ymOf = s => s.slice(0, 7);
 // 팀 예배 요일 (0=일 … 5=금). 설정이 없으면 팀 이름으로 짐작 (금요철야 → 금요일)
-function serviceDow() {
-  const st = store?.data?.settings || {};
+function serviceDow() { return serviceDowOf(store?.data?.settings); }
+function serviceDowOf(st = {}) {
+  st ||= {};
   if (Number.isInteger(st.serviceDow)) return st.serviceDow;
   const n = st.teamName || '';
   return /금요/.test(n) ? 5 : /토요/.test(n) ? 6 : /수요/.test(n) ? 3 : 0;
@@ -166,6 +167,11 @@ class LocalStore {
     this._emit();
   }
   async ensureHistory() {}
+  // 전체 분석용: 팀 하나의 명단·최근 3개월 로테이션·설정·알림 확인 (한 번 읽기)
+  async loadTeamSnapshot(t) {
+    const d = lsGet(this._key(t), null) || (t === MAIN_TEAM ? seedData() : EMPTY_TEAM()), since = addDays(todayISO(), -92);
+    return { members: d.members || {}, rotations: Object.fromEntries(Object.entries(d.rotations || {}).filter(([k]) => k >= since)), settings: { ...DEFAULT_SETTINGS, ...(d.settings || {}) }, acks: d.acks || {} };
+  }
   needsOwnerSetup() { return !this.users.some(u => u.role === 'owner'); }
   _persistUsers() { lsSet(LS_USERS, this.users); }
   async createOwner(loginId, pw, name) {
@@ -360,6 +366,17 @@ class FirebaseStore {
       const h = {}; s.forEach(d => h[d.id] = d.data()); this.hist = h;
       this.data.rotations = { ...h, ...this.data.rotations }; this._emit();
     })().catch(e => { this.histP = null; console.warn('history', e); });
+  }
+  async loadTeamSnapshot(t) {
+    const { F } = this, since = addDays(todayISO(), -92), obj = s => { const o = {}; s.forEach(d => o[d.id] = d.data()); return o; };
+    const [m, r, st, a] = await Promise.all([
+      F.getDocs(this.col('members', t)),
+      F.getDocs(F.query(this.col('rotations', t), F.where('date', '>=', since))),
+      F.getDoc(this.ref('settings', 'main', t)),
+      F.getDocs(F.query(this.col('acks', t), F.where('date', '>=', addDays(todayISO(), -21)))).catch(() => null),
+    ]);
+    const tn = t !== MAIN_TEAM && this.teams.find(x => x.id === t)?.name;
+    return { members: obj(m), rotations: obj(r), settings: { ...DEFAULT_SETTINGS, ...(st.data() || {}), ...(tn ? { teamName: tn } : {}) }, acks: a ? obj(a) : {} };
   }
   async createTeam(name) {
     const { F, db } = this;
@@ -928,7 +945,7 @@ function confirmBox(msg, okLabel = '확인', danger = false) {
 function rerender() {
   const app = $('#app');
   if (!store.user) { app.innerHTML = renderLogin(); bindLogin(); renderSide(); return; }
-  if (!store.teamId) { document.body.classList.remove('side-on'); $('#side') && ($('#side').innerHTML = ''); app.innerHTML = store.user.owner ? renderAdminHome() : renderTeamChooser(); if (store.user.owner) { bindAdmin(); loadAdminUsers(); } return; }
+  if (!store.teamId) { document.body.classList.remove('side-on'); $('#side') && ($('#side').innerHTML = ''); app.innerHTML = store.user.owner ? renderAdminHome() : renderTeamChooser(); if (store.user.owner) { bindAdmin(); loadAdminUsers(); if (adminTab === 'home' || adminTab === 'stats') loadAdminSnaps(); } return; }
   const st = D().settings;
   const roleCls = store.user.role;
   app.innerHTML = `
@@ -1644,7 +1661,7 @@ const teamName = t => store.teams.find(x => x.id === t)?.name || (t === MAIN_TEA
 function goTeam(t) {
   while (sheetStack.length) closeSheet();
   ui.ym = ymOf(todayISO()); ui.weekDate = null; ui.sideFocus = null; ui.tab = 'month';
-  if (t) store.enterTeam(t); else store.leaveTeam();
+  if (t) store.enterTeam(t); else { adminSnapAt = 0; store.leaveTeam(); }
   window.scrollTo(0, 0);
 }
 function openTeamPicker() {
@@ -1683,32 +1700,84 @@ function bindAdmin() {
     const n = $('#adQ'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); window.scrollTo(0, y);
   };
 }
+// ── 전체 관리 (메인·전체 관리자) : 홈(방송팀) / 팀원 명단 / 분석 / 설정 ──
+let adminTab = lsGet('vfc-rotation:adminTab', 'home'), adminSnap = {}, adminSnapAt = 0, adminSnapP = null;
+async function loadAdminSnaps(force) {
+  if (adminSnapP) return adminSnapP;
+  if (!force && adminSnapAt && Date.now() - adminSnapAt < 5 * 60e3 && store.teams.every(t => adminSnap[t.id])) return;
+  adminSnapP = (async () => {
+    const out = {};
+    await Promise.all(store.teams.map(async t => { try { out[t.id] = await store.loadTeamSnapshot(t.id); } catch (e) { out[t.id] = { error: e.message }; } }));
+    adminSnap = out; adminSnapAt = Date.now();
+  })().finally(() => { adminSnapP = null; });
+  await adminSnapP;
+  if (!store.teamId && store.user?.owner) redrawAdmin();
+}
+function redrawAdmin() { const y = window.scrollY; $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, y); }
+// 팀 하나의 현황 계산
+function teamStats(t, S, users) {
+  const today = todayISO(), dow = serviceDowOf(S.settings), mem = S.members || {}, rots = S.rotations || {};
+  const nm = id => !id ? '' : id.startsWith(GUEST) ? id.slice(GUEST.length) + '(용병)' : id.startsWith(FORMER) ? id.slice(FORMER.length) : (mem[id]?.name || '(삭제된 팀원)');
+  const req = SLOTS.filter(x => !x.optional);
+  const d0 = new Date(); d0.setDate(d0.getDate() + ((dow - d0.getDay() + 7) % 7)); const next = toISO(d0);
+  const nr = rots[next];
+  const nextInfo = { date: next, exists: !!nr, filled: nr ? req.filter(x => nr[x.k]).length : 0, total: req.length, issues: 0, notified: !!nr?.notifiedAt, acked: 0, targets: 0, changed: !!(nr?.notifiedAt && nr.changedAt > nr.notifiedAt) };
+  if (nr) {
+    const where = {}; SLOTS.forEach(x => { if (nr[x.k]) (where[nr[x.k]] ||= 0, where[nr[x.k]]++); });
+    nextInfo.issues = Object.values(where).filter(n => n > 1).length + (nr.absent || []).filter(id => where[id]).length;
+    const tg = [...new Set(SLOTS.map(x => nr[x.k]).filter(id => id && mem[id]))];
+    nextInfo.targets = tg.length;
+    nextInfo.acked = tg.filter(id => { const a = S.acks[`${next}_${id}`]; return a && (!nr.notifiedAt || a.at >= nr.notifiedAt); }).length;
+  }
+  // 이번 달
+  const ym = ymOf(today), [yy, mm] = ym.split('-').map(Number), days = [];
+  for (const d = new Date(yy, mm - 1, 1); d.getMonth() === mm - 1; d.setDate(d.getDate() + 1)) if (d.getDay() === dow) days.push(toISO(d));
+  const monthDone = days.filter(d => rots[d] && req.every(x => rots[d][x.k])).length, monthMade = days.filter(d => rots[d]).length;
+  // 최근 3개월 (지난 예배)
+  const past = Object.values(rots).filter(r => r.date < today).sort((a, b) => a.date.localeCompare(b.date));
+  const cnt = {}; let guest = 0, slots = 0;
+  past.forEach(r => SLOTS.forEach(x => { const id = r[x.k]; if (!id) return; slots++; if (id.startsWith(GUEST)) guest++; else if (mem[id]) cnt[id] = (cnt[id] || 0) + 1; }));
+  const active = Object.entries(mem).filter(([, m]) => m.active !== false);
+  const resting = active.filter(([id]) => !cnt[id]).map(([, m]) => m.name);
+  const top = Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, n]) => `${nm(id)} ${n}회`);
+  const accs = users.filter(u => u.teams[t]);
+  const lastSaved = Object.values(rots).map(r => r.date).sort().at(-1);
+  return { dow, next: nextInfo, nextNames: nr ? req.map(x => nr[x.k] ? nm(nr[x.k]) : '').filter(Boolean) : [], month: { days: days.length, made: monthMade, done: monthDone }, past: past.length, people: Object.keys(cnt).length, guest, slots, top, resting, active: active.length, inactive: Object.keys(mem).length - active.length, accs: accs.length, leaders: ['pastor', 'leader', 'subleader'].map(r => accs.filter(u => u.teams[t] === r).map(u => `${ROLES[r]} ${u.name}`)).flat(), lastSaved };
+}
+function nextBadge(n) {
+  if (!n.exists) return `<span class="chip absent">아직 안 만듦</span>`;
+  if (n.issues) return `<span class="chip absent">⚠ 확인 필요 ${n.issues}</span>`;
+  if (n.filled < n.total) return `<span class="chip warn">배정 ${n.filled}/${n.total}</span>`;
+  if (!n.notified) return `<span class="chip warn">배정 완료 · 알림 전</span>`;
+  if (n.changed) return `<span class="chip absent">알림 후 변경됨</span>`;
+  return `<span class="chip ok">알림 · 확인 ${n.acked}/${n.targets}</span>`;
+}
 function renderAdminHome() {
   const users = (adminUsers || []).filter(u => u.role !== 'owner');
   const inTeam = t => users.filter(u => u.teams[t]);
   const staffLine = t => ['pastor', 'leader', 'subleader'].map(r => { const n = inTeam(t).filter(u => u.teams[t] === r).map(u => esc(u.name)); return n.length ? `${ROLES[r]} ${n.join(', ')}` : ''; }).filter(Boolean).join(' · ') || '<span class="muted">리더 미지정</span>';
-  if (adminTF && !adminTF.startsWith('_') && !store.teams.some(t => t.id === adminTF)) adminTF = '';
-  const q = adminQ.trim(), tf = adminTF;
-  const inTF = u => !tf || (tf === '_none' ? !u.admin && !Object.keys(u.teams).length : tf === '_admin' ? u.admin : u.teams[tf]);
-  const list = users.filter(inTF).filter(u => !q || u.name.includes(q) || u.loginId.includes(q))
-    .sort((a, b) => (b.admin === true) - (a.admin === true) || (tf && !tf.startsWith('_') ? ROLE_ORDER.indexOf(a.teams[tf]) - ROLE_ORDER.indexOf(b.teams[tf]) : 0) || a.name.localeCompare(b.name, 'ko'));
-  const noTeam = users.filter(u => !u.admin && !Object.keys(u.teams).length).length, nAdmin = users.filter(u => u.admin).length;
-  const cats = [['', '전체', users.length], ...(nAdmin ? [['_admin', '전체 관리자', nAdmin]] : []), ...store.teams.map(t => [t.id, t.name, inTeam(t.id).length]), ...(noTeam ? [['_none', '팀 없음', noTeam]] : [])];
-  return `
-    <header class="topbar">
-      <h1><small>${store.user.loginId === OWNER_ID ? '메인 관리자' : '전체 관리자'} · 전체 관리</small>SLS 방송팀 관리 시스템</h1>
-      <button class="userchip" data-act="adminMe"><span class="avatar">${esc(store.user.name[0] || 'U')}</span>${esc(store.user.name)}</button>
-    </header>
-    ${store.mode === 'local' ? `<div class="modebar"><span class="dot"></span>로컬 모드 · 이 기기에만 저장돼요</div>` : `<div class="modebar"><span class="dot on"></span>클라우드 연결됨 · 실시간 공유 중</div>`}
-    <main class="view admin">
+  const tabs = [['home', '방송팀', I.grid || I.cal], ['people', '팀원 명단', I.people], ['stats', '분석', I.chart], ['settings', '설정', I.gear]];
+  if (!tabs.some(([k]) => k === adminTab)) adminTab = 'home';
+  let body = '';
+  if (adminTab === 'home') {
+    body = `
       <div class="section-title">방송팀 <span class="muted small" style="font-weight:600">${store.teams.length}개 · 들어가면 그 팀의 로테이션을 관리해요</span></div>
-      <div class="team-grid">${store.teams.map(t => `<div class="card team-card">
-        <div class="tc-hd"><b>${esc(t.name)}</b><span class="muted small">계정 ${adminUsers ? inTeam(t.id).length : '…'}명</span></div>
+      <div class="team-grid">${store.teams.map(t => { const S = adminSnap[t.id], st = S && !S.error ? teamStats(t.id, S, users) : null; return `<div class="card team-card">
+        <div class="tc-hd"><b>${esc(t.name)}</b><span class="muted small">${st ? `${DOW[st.dow]}요일 · 명단 ${st.active}명 · ` : ''}계정 ${adminUsers ? inTeam(t.id).length : '…'}명</span></div>
         <div class="small tc-staff">${adminUsers ? staffLine(t.id) : '불러오는 중…'}</div>
+        ${st ? `<div class="tc-next"><span class="small"><b>다음 예배</b> ${dotDate(st.next.date).slice(5)}(${DOW[st.dow]})</span>${nextBadge(st.next)}</div>` : ''}
         <div class="row" style="margin-top:10px"><button class="btn sm primary grow" data-act="enterTeam" data-v="${t.id}">들어가기 ${I.chev}</button><button class="btn sm ghost" data-act="teamRename" data-v="${t.id}">이름 변경</button></div>
-      </div>`).join('')}</div>
-      <div class="row" style="margin-top:8px"><button class="btn grow" data-act="teamAdd">${I.plus}새 팀 만들기</button></div>
-
+      </div>`; }).join('')}</div>
+      <div class="row" style="margin-top:8px"><button class="btn grow" data-act="teamAdd">${I.plus}새 팀 만들기</button></div>`;
+  } else if (adminTab === 'people') {
+    if (adminTF && !adminTF.startsWith('_') && !store.teams.some(t => t.id === adminTF)) adminTF = '';
+    const q = adminQ.trim(), tf = adminTF;
+    const inTF = u => !tf || (tf === '_none' ? !u.admin && !Object.keys(u.teams).length : tf === '_admin' ? u.admin : u.teams[tf]);
+    const list = users.filter(inTF).filter(u => !q || u.name.includes(q) || u.loginId.includes(q))
+      .sort((a, b) => (b.admin === true) - (a.admin === true) || (tf && !tf.startsWith('_') ? ROLE_ORDER.indexOf(a.teams[tf]) - ROLE_ORDER.indexOf(b.teams[tf]) : 0) || a.name.localeCompare(b.name, 'ko'));
+    const noTeam = users.filter(u => !u.admin && !Object.keys(u.teams).length).length, nAdmin = users.filter(u => u.admin).length;
+    const cats = [['', '전체', users.length], ...(nAdmin ? [['_admin', '전체 관리자', nAdmin]] : []), ...store.teams.map(t => [t.id, t.name, inTeam(t.id).length]), ...(noTeam ? [['_none', '팀 없음', noTeam]] : [])];
+    body = `
       <div class="section-title">전체 계정 <span class="muted small" style="font-weight:600">${users.length}명 · 한 사람이 여러 팀을 섬길 수 있어요</span></div>
       <div class="cat-chips">${cats.map(([v, l, n]) => `<button class="${tf === v ? 'on' : ''}" data-act="adTF" data-v="${v}">${esc(l)} <span>${n}</span></button>`).join('')}</div>
       <input class="input" id="adQ" placeholder="이름·아이디 검색" value="${esc(adminQ)}" style="margin-bottom:8px">
@@ -1718,12 +1787,59 @@ function renderAdminHome() {
         <button class="btn sm ghost" data-act="adEdit" data-v="${u.uid}">팀·역할</button><button class="btn sm danger" data-act="adDel" data-v="${u.uid}" data-n="${esc(u.name)}">삭제</button>
         <div class="tchips">${u.admin ? '<span class="chip"><span class="role owner">전체 관리자</span>모든 팀·계정 관리</span>' : ''}${Object.keys(u.teams).length ? Object.entries(u.teams).sort(([a], [b]) => (b === tf) - (a === tf)).map(([t, r]) => `<span class="chip"><span class="role ${r}">${ROLES[r]}</span>${esc(teamName(t))}</span>`).join('') : u.admin ? '' : '<span class="chip absent">팀 없음 · 로그인 불가</span>'}</div>
       </div>`).join('') : '<div class="li muted">계정이 없어요</div>'}</div>
-      <div class="row" style="margin-top:8px"><button class="btn grow" data-act="adAdd">${I.plus}계정 만들기</button></div>
-      <div class="muted small" style="margin:8px 4px">권한 — <b>교역자·팀장</b>: 로테이션·팀원 편집, 알림, 팀 계정 관리 / <b>부팀장</b>: 로테이션 편집, 알림 / <b>팀원</b>: 보기, 내 포지션 확인, 본인 불참 체크. 역할은 팀마다 따로 정해요.</div>
-
+      <div class="row" style="margin-top:8px"><button class="btn grow" data-act="adAdd">${I.plus}계정 만들기</button></div>`;
+  } else if (adminTab === 'stats') {
+    const ready = store.teams.every(t => adminSnap[t.id]);
+    const sts = store.teams.map(t => ({ t, S: adminSnap[t.id] })).map(x => ({ ...x, st: x.S && !x.S.error ? teamStats(x.t.id, x.S, users) : null }));
+    const ok = sts.filter(x => x.st);
+    const multi = users.filter(u => Object.keys(u.teams).length > 1);
+    const readyN = ok.filter(x => x.st.next.exists && x.st.next.filled >= x.st.next.total && !x.st.next.issues).length;
+    const notifN = ok.filter(x => x.st.next.notified).length;
+    const sum = (f) => ok.reduce((a, x) => a + f(x.st), 0);
+    body = `
+      <div class="section-title">전체 현황 <span class="muted small" style="font-weight:600;margin-left:6px">${adminSnapAt ? `${new Date(adminSnapAt).toTimeString().slice(0, 5)} 기준` : '불러오는 중…'}</span><button class="btn sm ghost" data-act="adRefresh" style="margin-left:auto">새로고침</button></div>
+      <div class="an-sum">
+        <div class="card stat"><b>${store.teams.length}</b><span>방송팀</span></div>
+        <div class="card stat"><b>${ready ? sum(s => s.active) : '…'}</b><span>활동 팀원</span></div>
+        <div class="card stat"><b>${users.length}</b><span>계정</span></div>
+        <div class="card stat"><b style="color:${ready && readyN < ok.length ? 'var(--warn, #d48a1c)' : 'var(--ok)'}">${ready ? `${readyN}/${ok.length}` : '…'}</b><span>다음 예배 준비 완료</span></div>
+        <div class="card stat"><b>${ready ? `${notifN}/${ok.length}` : '…'}</b><span>알림 보낸 팀</span></div>
+        <div class="card stat"><b>${multi.length}</b><span>2팀 이상 섬기는 사람</span></div>
+      </div>
+      ${!ready ? '<div class="card" style="padding:18px;text-align:center" ><span class="muted">팀별 기록을 불러오는 중…</span></div>' : sts.map(({ t, S, st }) => !st ? `<div class="card team-an"><b>${esc(t.name)}</b><div class="err">불러오지 못했어요: ${esc(S?.error || '')}</div></div>` : `
+      <div class="card team-an">
+        <div class="ta-hd"><b>${esc(t.name)}</b><span class="muted small">${DOW[st.dow]}요일 예배</span><button class="btn sm ghost" data-act="enterTeam" data-v="${t.id}" style="margin-left:auto">들어가기 ${I.chev}</button></div>
+        <div class="ta-row"><span class="k">다음 예배</span><div class="v"><b>${dotDate(st.next.date).slice(5)}(${DOW[st.dow]})</b> ${nextBadge(st.next)}${st.nextNames.length ? `<div class="small muted" style="margin-top:4px">${st.nextNames.map(esc).join(' · ')}</div>` : ''}</div></div>
+        <div class="ta-row"><span class="k">이번 달</span><div class="v">${st.month.days}번 중 <b>${st.month.done}번 배정 완료</b>${st.month.made < st.month.days ? ` · <span style="color:var(--danger)">${st.month.days - st.month.made}번 아직 안 만듦</span>` : ''}
+          <div class="bar"><i style="width:${pct(st.month.done, st.month.days)}%"></i></div></div></div>
+        <div class="ta-row"><span class="k">최근 3개월</span><div class="v">예배 <b>${st.past}번</b> · 참여 <b>${st.people}명</b>${st.people ? ` · 1인 평균 ${((st.slots - st.guest) / st.people).toFixed(1)}회` : ''}${st.guest ? ` · 용병 ${st.guest}자리(${pct(st.guest, st.slots)}%)` : ''}
+          ${st.top.length ? `<div class="small muted" style="margin-top:4px">많이 섬김: ${st.top.map(esc).join(', ')}</div>` : ''}</div></div>
+        <div class="ta-row"><span class="k">쉬고 있는 팀원</span><div class="v">${st.resting.length ? `<b>${st.resting.length}명</b> <span class="small muted">${st.resting.slice(0, 8).map(esc).join(', ')}${st.resting.length > 8 ? ' 외' : ''}</span>` : '<span class="muted">없음 · 활동 팀원 모두 참여</span>'}<div class="small muted">최근 3개월 동안 한 번도 배정되지 않은 활동 팀원</div></div></div>
+        <div class="ta-row"><span class="k">명단 · 계정</span><div class="v">활동 ${st.active}명${st.inactive ? ` · 비활동 ${st.inactive}명` : ''} · 계정 ${st.accs}개${st.active > st.accs ? ` <span class="small muted">(계정 없는 팀원이 있어요)</span>` : ''}<div class="small muted" style="margin-top:2px">${st.leaders.length ? st.leaders.map(esc).join(' · ') : '<span style="color:var(--danger)">리더 계정 없음</span>'}</div></div></div>
+      </div>`).join('')}
+      ${multi.length ? `<div class="section-title">2팀 이상 섬기는 사람</div><div class="card list">${multi.map(u => `<div class="li" style="flex-wrap:wrap"><div class="grow"><b>${esc(u.name)}</b></div><div class="tchips" style="margin:4px 0 0">${Object.entries(u.teams).map(([t, r]) => `<span class="chip"><span class="role ${r}">${ROLES[r]}</span>${esc(teamName(t))}</span>`).join('')}</div></div>`).join('')}</div>` : ''}`;
+  } else {
+    body = `
+      <div class="section-title">방송팀 관리</div>
+      <div class="card list">${store.teams.map(t => `<div class="li"><span class="ic">${I.people}</span><div class="grow"><b>${esc(t.name)}</b></div><button class="btn sm ghost" data-act="teamRename" data-v="${t.id}">이름 변경</button></div>`).join('')}</div>
+      <div class="row" style="margin-top:8px"><button class="btn grow" data-act="teamAdd">${I.plus}새 팀 만들기</button></div>
+      <p class="muted small" style="margin:8px 4px">예배 요일·공지 카드 문구는 각 팀에 들어가서 설정 → 팀 설정에서 바꿔요.</p>
+      <div class="section-title">권한 안내</div>
+      <div class="card" style="padding:14px;line-height:1.7;font-size:14px">
+        <b>메인·전체 관리자</b> 모든 팀과 계정 관리<br><b>교역자·팀장</b> 로테이션·팀원 편집, 알림, 자기 팀 계정 관리<br><b>부팀장</b> 로테이션 편집, 알림<br><b>팀원</b> 보기, 내 포지션 확인, 본인 불참 체크
+        <div class="muted small" style="margin-top:6px">역할은 팀마다 따로 정해요. 팀원 명단의 직책과 계정 역할은 서로 연동돼요.</div></div>
       <div class="section-title">내 계정</div>
       <div class="card list">${li('changePw', I.key, '비밀번호 변경', '')}${li('logout', I.logout, '로그아웃', '')}</div>
-    </main>`;
+      <p class="muted small" style="text-align:center;margin:22px 0 4px">Seoul Light and Salt Church · SLS 방송팀 관리 시스템</p>`;
+  }
+  return `
+    <header class="topbar">
+      <h1><small>${store.user.loginId === OWNER_ID ? '메인 관리자' : '전체 관리자'} · 전체 관리</small>SLS 방송팀 관리 시스템</h1>
+      <button class="userchip" data-act="adTab" data-v="settings"><span class="avatar">${esc(store.user.name[0] || 'U')}</span>${esc(store.user.name)}</button>
+    </header>
+    ${store.mode === 'local' ? `<div class="modebar"><span class="dot"></span>로컬 모드 · 이 기기에만 저장돼요</div>` : `<div class="modebar"><span class="dot on"></span>클라우드 연결됨 · 실시간 공유 중</div>`}
+    <main class="view admin">${body}</main>
+    <nav class="tabbar"><div class="in">${tabs.map(([k, l, ic]) => `<button class="tab ${adminTab === k ? 'on' : ''}" data-act="adTab" data-v="${k}">${ic}${l}</button>`).join('')}</div></nav>`;
 }
 // 팀·역할 고르는 줄 (계정 만들기·수정 공용)
 const teamRoleRows = cur => store.teams.map(t => `<div class="li tr-row" data-t="${t.id}" style="gap:10px">
@@ -1984,8 +2100,10 @@ const ACT = {
   teamPick: () => openTeamPicker(),
   enterTeam: v => goTeam(v),
   adminHome: () => goTeam(null),
-  adminMe: () => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }),
+
   adAdd: () => openAdminUserAdd(),
+  adTab: v => { adminTab = v; lsSet('vfc-rotation:adminTab', v); $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, 0); if (v === 'home' || v === 'stats') loadAdminSnaps(); },
+  adRefresh: () => { adminSnapAt = 0; redrawAdmin(); loadAdminSnaps(true); },
   adTF: v => { adminTF = v; const y = window.scrollY; $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, y); },
   adEdit: v => openAdminUserEdit(v),
   adDel: async (v, el) => {
