@@ -1575,7 +1575,7 @@ function openBulkMembers() {
     let order = Object.keys(D().members).length, ok = 0;
     try {
       for (const r of add) {
-        await savePerson({ id: uid('p_'), name: r.name, age: r.age, phone: '', note: r.note, teams: { [t]: 'member' }, mids: {} }, null, { scope, mem: { [t]: { roles: [], type: '팀원', active: true, order: order++ } } });
+        await savePerson({ id: uid('p_'), name: r.name, age: r.age, phone: '', note: r.note, roles: [], teams: { [t]: 'member' }, mids: {} }, null, { scope, mem: { [t]: { type: '팀원', active: true, order: order++ } } });
         ok++;
       }
       closeSheet(el); toast(`${ok}명을 명단에 추가했어요`);
@@ -1606,6 +1606,7 @@ async function openMemberEditor(id) {
   }
   const p = prev ? clone(prev) : isNew ? { id: uid('p_'), name: '', age: '', phone: '', note: '', teams: {}, mids: {}, createdAt: Date.now() } : personFromMember(m, t);
   p.teams ||= {}; p.mids ||= {};
+  if (!Array.isArray(p.roles)) p.roles = normRoles(m.roles);
   if (!isNew) { p.mids[t] = m.id; p.teams[t] ||= titleOf(m) || 'member'; }
   const role = isNew ? 'member' : p.teams[t];
   const me = !!(p.uid && p.uid === store.user.uid);
@@ -1627,12 +1628,12 @@ async function openMemberEditor(id) {
         <div class="grow"><label class="f">연락처</label><input class="input" id="mPhone" inputmode="tel" placeholder="010-0000-0000" value="${esc(p.phone || '')}" ${ro}></div>
       </div>
       <label class="f">비고</label><input class="input" id="mNote" placeholder="예: 교환 학생, 결혼" value="${esc(p.note || '')}" ${ro}>
-      ${others.length ? `<div class="muted small" style="margin:8px 2px 0">다른 팀: ${others.map(x => `${esc(teamName(x))}(${ROLES[p.teams[x]] || '팀원'})`).join(', ')} · 이름·또래·연락처·비고는 모든 팀에 같이 바뀌어요</div>` : ''}
+      ${others.length ? `<div class="muted small" style="margin:8px 2px 0">다른 팀: ${others.map(x => `${esc(teamName(x))}(${ROLES[p.teams[x]] || '팀원'})`).join(', ')} · 이름·연락처·가능 포지션 등은 모든 팀에 같이 바뀌어요</div>` : ''}
       <div class="section-title" style="margin-top:18px"><span>${esc(D().settings.teamName)}에서</span></div>
       <label class="f">역할 ${me ? '<span style="font-weight:500">(내 역할은 바꿀 수 없어요)</span>' : ''}</label>
       <select class="input" id="mTitle" ${roleLocked ? 'disabled' : ''}>${ROLE_PICK.filter(([v]) => roleLocked || owner || roleOpts().includes(v)).map(([v, l]) => `<option value="${v}" ${role === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      <label class="f">가능 포지션 <span style="font-weight:500">(포지션 선택 시 추천에 사용)</span></label>
-      <div class="tagpick" id="mRoles">${ROLE_TAGS.map(x => `<button type="button" class="${m.roles?.includes(x) ? 'on' : ''}" data-t="${x}" ${editable ? '' : 'disabled'}>${x}</button>`).join('')}</div>
+      <label class="f">가능 포지션 <span style="font-weight:500">(모든 팀 공통 · 포지션 추천에 사용)</span></label>
+      <div class="tagpick" id="mRoles">${ROLE_TAGS.map(x => `<button type="button" class="${p.roles.includes(x) ? 'on' : ''}" data-t="${x}" ${editable ? '' : 'disabled'}>${x}</button>`).join('')}</div>
       <div class="switch"><div><b>활동 중</b><div class="muted small">끄면 비활동으로 분류돼요 (기록은 유지)</div></div><button type="button" class="tgl ${m.active !== false ? 'on' : ''}" id="mActive" ${editable ? '' : 'disabled'}></button></div>
       ${loginHTML}
       ${!isNew && p.phone ? `<div class="row" style="margin-top:14px"><a class="btn grow" href="tel:${esc(p.phone.replace(/\D/g, ''))}">${I.phone}전화</a><a class="btn grow" href="sms:${esc(p.phone.replace(/\D/g, ''))}">문자</a><button class="btn grow" id="mCopy">${I.copy}번호 복사</button></div>` : ''}`,
@@ -1650,9 +1651,9 @@ async function openMemberEditor(id) {
     const lg = readLoginInputs(el, nr); if (lg.err) return toast(lg.err);
     const name = $('#mName', el).value.trim(); if (!name) return toast('이름을 입력해 주세요');
     if (Object.values(D().members).some(x => x.name === name && x.id !== m.id)) return toast('같은 이름의 팀원이 이미 있어요');
-    Object.assign(p, { name, age: $('#mAge', el).value.trim(), phone: fmtPhone($('#mPhone', el).value), note: $('#mNote', el).value.trim() });
+    Object.assign(p, { name, age: $('#mAge', el).value.trim(), phone: fmtPhone($('#mPhone', el).value), note: $('#mNote', el).value.trim(), roles: normRoles([...el.querySelectorAll('#mRoles button.on')].map(b => b.dataset.t)) });
     p.teams[t] = nr;
-    const mem = { [t]: { roles: [...el.querySelectorAll('#mRoles button.on')].map(b => b.dataset.t), active: $('#mActive', el).classList.contains('on'), ...(isNew ? { type: '팀원', order: teamSize(t) } : {}) } };
+    const mem = { [t]: { active: $('#mActive', el).classList.contains('on'), ...(isNew ? { type: '팀원', order: teamSize(t) } : {}) } };
     busy(true);
     try {
       await savePerson(p, prev, { scope, mem });
@@ -1761,7 +1762,9 @@ const titleFromRole = r => !r || r === 'member' ? '' : r;
 const noteOf = m => TITLE_WORD.test((m?.note || '').trim()) ? '' : (m?.note || '');
 const pickKeys = (o, keys) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => keys.includes(k)));
 const loginOf = p => p?.uid && !p.loginOff ? (p.loginId || '') : '';
-const sharedOf = p => [p.name, p.age || '', p.phone || '', p.note || '', loginOf(p)].join('\u0001');
+// 가능 포지션: 사람마다 하나 (모든 팀 공통) — 정해진 순서로 정리
+const normRoles = arr => [...new Set(arr || [])].sort((a, b) => { const i = ROLE_TAGS.indexOf(a), j = ROLE_TAGS.indexOf(b); return (i < 0 ? 99 : i) - (j < 0 ? 99 : j) || String(a).localeCompare(String(b)); });
+const sharedOf = p => [p.name, p.age || '', p.phone || '', p.note || '', loginOf(p), normRoles(p.roles).join(',')].join('\u0001');
 const personDoc = p => JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'id' && !k.startsWith('_')))));
 const teamSize = t => Object.keys(t === store.teamId ? D().members : adminSnap[t]?.members || {}).length;
 let adminPeople = null, adminPeopleErr = null;
@@ -1769,12 +1772,12 @@ let adminPeople = null, adminPeopleErr = null;
 // 저장할 문서 목록. scope: 교역자·팀장이 자기 팀만 바꿀 때 그 팀 (메인·전체 관리자는 null)
 function personOps(p, prev, scope, mem = {}) {
   const ops = [], id = p.id;
-  ops.push({ op: 'set', path: ['people', id], data: { ...personDoc(p), teams: p.teams || {}, mids: p.mids || {}, ...(scope ? { editTeam: scope } : {}), updatedAt: Date.now() } });
-  const shared = { name: p.name, age: p.age || '', phone: p.phone || '', note: p.note || '', loginId: loginOf(p) };
+  ops.push({ op: 'set', path: ['people', id], data: { ...personDoc(p), roles: normRoles(p.roles), teams: p.teams || {}, mids: p.mids || {}, ...(scope ? { editTeam: scope } : {}), updatedAt: Date.now() } });
+  const shared = { name: p.name, age: p.age || '', phone: p.phone || '', note: p.note || '', loginId: loginOf(p), roles: normRoles(p.roles) };
   const sharedChanged = !prev || sharedOf(p) !== sharedOf(prev);
   for (const [t, role] of Object.entries(p.teams || {})) {
     const mid = p.mids?.[t]; if (!mid) continue;
-    if (!scope || t === scope) ops.push({ op: 'merge', path: ['members', t, mid], data: { id: mid, pid: id, ...shared, title: titleFromRole(role), ...(mem[t] || {}) } });
+    if (!scope || t === scope) ops.push({ op: 'merge', path: ['members', t, mid], data: { id: mid, pid: id, ...(mem[t] || {}), ...shared, title: titleFromRole(role) } });
     else if (sharedChanged) ops.push({ op: 'merge', path: ['members', t, mid], data: { ...shared, editBy: scope } });   // 다른 팀 명단의 사본만
   }
   if (p.uid) {
@@ -1795,7 +1798,7 @@ function personOps(p, prev, scope, mem = {}) {
 async function savePerson(p, prev, { scope = null, mem = {} } = {}) {
   p.teams ||= {}; p.mids ||= {}; p.createdAt ||= Date.now();
   for (const t of Object.keys(p.mids)) if (!p.teams[t]) delete p.mids[t];
-  for (const t of Object.keys(p.teams)) if (!p.mids[t]) { p.mids[t] = uid('m_'); mem[t] = { roles: [], type: '팀원', active: true, order: teamSize(t), ...(mem[t] || {}) }; }
+  for (const t of Object.keys(p.teams)) if (!p.mids[t]) { p.mids[t] = uid('m_'); mem[t] = { type: '팀원', active: true, order: teamSize(t), ...(mem[t] || {}) }; }
   await store.applyOps(personOps(p, prev, scope, mem));
   for (const t of Object.keys(prev?.teams || {})) if (!p.teams[t] && prev.mids?.[t]) await store.deleteMemberIn(t, prev.mids[t]);
   return p;
@@ -1810,13 +1813,13 @@ async function createLoginFor(p, loginId, pw, scope) {
   return r.how;
 }
 // 명단 기록(사람 기록이 아직 없는 명단)에서 사람 만들기
-const personFromMember = (m, t) => ({ id: m.pid || uid('p_'), name: m.name, age: m.age || '', phone: m.phone || '', note: noteOf(m), teams: { [t]: titleOf(m) || 'member' }, mids: { [t]: m.id }, createdAt: Date.now() });
+const personFromMember = (m, t) => ({ id: m.pid || uid('p_'), name: m.name, age: m.age || '', phone: m.phone || '', note: noteOf(m), roles: normRoles(m.roles), teams: { [t]: titleOf(m) || 'member' }, mids: { [t]: m.id }, createdAt: Date.now() });
 
 /* ── 옮기기·정리하기: 전체 명단·계정·사람 기록을 맞춰보고 할 일을 계산 (메인·전체 관리자) ──
  * 같은 이름(또는 계정의 명단 연결) = 같은 사람으로 묶음. 이름이 조금 다른 경우('이현준 강도사'·'이현준')는 체크한 것만 합침 */
 function planPeople({ teamIds, members, users, people, join = new Set(), split = new Set() }) {
   const orig = {}, P = {};
-  people.forEach(p => { orig[p.id] = p; P[p.id] = { ...clone(p), teams: { ...(p.teams || {}) }, mids: { ...(p.mids || {}) } }; });
+  people.forEach(p => { orig[p.id] = p; P[p.id] = { ...clone(p), teams: { ...(p.teams || {}) }, mids: { ...(p.mids || {}) }, roles: p.roles || [], _noRoles: !Array.isArray(p.roles) }; });
   const uBy = {}; users.forEach(u => uBy[u.uid] = u);
   const tOrder = t => { const i = teamIds.indexOf(t); return i < 0 ? 99 : i; };
   // 1) 사람 기록의 연결 확인 (없어진 명단·계정 연결은 풀기)
@@ -1824,7 +1827,7 @@ function planPeople({ teamIds, members, users, people, join = new Set(), split =
   for (const p of Object.values(P)) {
     for (const t of Object.keys({ ...p.teams, ...p.mids })) {
       const m = members[t]?.[p.mids[t]];
-      if (m && (!m.pid || m.pid === p.id) && !linked.has(t + '|' + m.id) && p.teams[t]) linked.add(t + '|' + m.id);
+      if (m && (!m.pid || m.pid === p.id) && !linked.has(t + '|' + m.id) && p.teams[t]) { linked.add(t + '|' + m.id); if (p._noRoles) p.roles = normRoles([...p.roles, ...(m.roles || [])]); }   // 예전엔 팀마다 따로 → 합침
       else { delete p.teams[t]; delete p.mids[t]; }
     }
     const u = p.uid && uBy[p.uid];
@@ -1879,7 +1882,7 @@ function planPeople({ teamIds, members, users, people, join = new Set(), split =
   // 3) 묶음마다 사람 하나로 (같은 팀에 둘이면 따로)
   const groups = {}; items.forEach((x, i) => (groups[find(i)] ||= []).push(x));
   const out = [], drop = [], conflicts = [], notes = [];
-  const newP = () => ({ id: uid('p_'), name: '', age: '', phone: '', note: '', teams: {}, mids: {}, createdAt: Date.now(), _new: true });
+  const newP = () => ({ id: uid('p_'), name: '', age: '', phone: '', note: '', roles: [], teams: {}, mids: {}, createdAt: Date.now(), _new: true });
   for (const its of Object.values(groups)) {
     const ps = its.filter(x => x.k === 'p').map(x => x.p), ms = its.filter(x => x.k === 'm').sort((a, b) => tOrder(a.t) - tOrder(b.t)), us = its.filter(x => x.k === 'u').map(x => x.u);
     const res = []; let base = ps[0] || null;
@@ -1889,6 +1892,7 @@ function planPeople({ teamIds, members, users, people, join = new Set(), split =
       Object.assign(base.teams, q.teams); Object.assign(base.mids, q.mids);
       if (q.uid) Object.assign(base, { uid: q.uid, loginId: q.loginId, loginOff: q.loginOff });
       for (const f of ['age', 'phone', 'note']) if (!base[f] && q[f]) base[f] = q[f];
+      base.roles = normRoles([...(base.roles || []), ...(q.roles || [])]);
       drop.push(q.id); (base._joined ||= []).push(q.name);
     }
     for (const { t, m } of ms) {
@@ -1897,6 +1901,7 @@ function planPeople({ teamIds, members, users, people, join = new Set(), split =
       host.teams[t] = titleOf(m) || 'member'; host.mids[t] = m.id; (host._from ||= []).push(t);
       if (!host.name) host.name = m.name;
       for (const [f, v] of [['age', m.age], ['phone', m.phone], ['note', noteOf(m)]]) if (!host[f] && v) host[f] = v;
+      host.roles = normRoles([...(host.roles || []), ...(m.roles || [])]);
     }
     for (const u of us) {
       let host = res.find(x => !x.uid && Object.entries(u.memberIds || {}).some(([t, mid]) => x.mids[t] === mid)) || res.find(x => !x.uid);
@@ -1920,10 +1925,10 @@ function planPeople({ teamIds, members, users, people, join = new Set(), split =
   const canon = o => JSON.stringify(Object.entries(o || {}).sort()), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   for (const p of out) {
     const o = orig[p.id], login = loginOf(p);
-    let stale = !o || !same([o.name, o.age || '', o.phone || '', o.note || '', canon(o.teams), canon(o.mids), o.uid || '', o.loginId || '', !!o.loginOff], [p.name, p.age || '', p.phone || '', p.note || '', canon(p.teams), canon(p.mids), p.uid || '', p.loginId || '', !!p.loginOff]) || !!p._add || !!p._dirty;
+    let stale = !o || !same([o.name, o.age || '', o.phone || '', o.note || '', canon(o.teams), canon(o.mids), o.uid || '', o.loginId || '', !!o.loginOff, normRoles(o.roles).join()], [p.name, p.age || '', p.phone || '', p.note || '', canon(p.teams), canon(p.mids), p.uid || '', p.loginId || '', !!p.loginOff, normRoles(p.roles).join()]) || !!p._add || !!p._dirty;
     for (const [t, mid] of Object.entries(p.mids)) {
       const m = members[t]?.[mid]; if (!m) { stale = true; continue; }
-      if (m.pid !== p.id || m.name !== p.name || (m.age || '') !== (p.age || '') || (m.phone || '') !== (p.phone || '') || (m.note || '') !== (p.note || '') || (m.title ?? '') !== titleFromRole(p.teams[t]) || (m.loginId || '') !== login) stale = true;
+      if (m.pid !== p.id || m.name !== p.name || (m.age || '') !== (p.age || '') || (m.phone || '') !== (p.phone || '') || (m.note || '') !== (p.note || '') || (m.title ?? '') !== titleFromRole(p.teams[t]) || (m.loginId || '') !== login || normRoles(m.roles).join() !== normRoles(p.roles).join()) stale = true;
     }
     if (p.uid) {
       const u = uBy[p.uid], on = !p.loginOff;
@@ -1945,7 +1950,7 @@ async function runPlan(plan, { split = new Set() } = {}) {
     if ((dismissed.has(p.name) || split.has(p.name)) && !p.sameNameOk) { p.sameNameOk = true; p._stale = true; }
     if (!p._stale) continue;
     const mem = {};
-    for (const t of p._add || []) { p.mids[t] = uid('m_'); sizes[t] ??= Object.keys(adminSnap[t]?.members || {}).length; mem[t] = { roles: [], type: '팀원', active: true, order: sizes[t]++ }; }
+    for (const t of p._add || []) { p.mids[t] = uid('m_'); sizes[t] ??= Object.keys(adminSnap[t]?.members || {}).length; mem[t] = { type: '팀원', active: true, order: sizes[t]++ }; }
     ops.push(...personOps(p, plan.orig[p.id] || null, null, mem));
   }
   plan.drop.forEach(id => ops.push({ op: 'delete', path: ['people', id] }));
@@ -2090,12 +2095,13 @@ const whoList = () => adminPeople?.length ? adminPeople.map(p => ({ name: p.name
 async function adminRefresh() { if (store.mode === 'local') { adminSnapAt = 0; await loadAdminSnaps(true); await loadAdminUsers(true); redrawAdmin(); } }
 function openPersonAdmin(pid) {
   const prev = pid ? personById(pid) : null; if (pid && !prev) return;
-  const p = prev ? clone(prev) : { id: uid('p_'), name: '', age: '', phone: '', note: '', teams: {}, mids: {}, createdAt: Date.now() };
+  const p = prev ? clone(prev) : { id: uid('p_'), name: '', age: '', phone: '', note: '', roles: [], teams: {}, mids: {}, createdAt: Date.now() };
   p.teams ||= {}; p.mids ||= {};
+  if (!Array.isArray(p.roles)) p.roles = normRoles(Object.keys(p.teams).flatMap(t => memOf(p, t)?.roles || []));   // 예전 기록: 팀별 포지션을 합침
   const u = p.uid ? userByUid(p.uid) : null, me = !!(p.uid && p.uid === store.user.uid);
   const rows = store.teams.map(t => { const on = !!p.teams[t.id], m = memOf(p, t.id); return `<div class="li pt-row" data-t="${t.id}" style="gap:8px;flex-wrap:wrap">
       <input type="checkbox" class="pt-on" ${on ? 'checked' : ''} style="width:20px;height:20px;flex:none">
-      <div class="grow" style="font-size:14px;min-width:110px"><b>${esc(t.name)}</b><div class="d">${on ? ((m?.roles || []).join(' · ') || '가능 포지션 미지정') : '소속 아님'}</div></div>
+      <div class="grow" style="font-size:14px;min-width:110px"><b>${esc(t.name)}</b><div class="d">${on ? (m ? '소속' : '새로 들어감') : '소속 아님'}</div></div>
       <select class="input pt-role" style="height:36px;width:84px;flex:none;padding:0 6px;font-size:13.5px">${ROLE_PICK.map(([v, l]) => `<option value="${v}" ${(p.teams[t.id] || 'member') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <span class="muted small" style="flex:none">활동</span><button type="button" class="tgl pt-act ${!on || m?.active !== false ? 'on' : ''}"></button>
     </div>`; }).join('');
@@ -2108,9 +2114,11 @@ function openPersonAdmin(pid) {
         <div class="grow"><label class="f">연락처</label><input class="input" id="pPhone" inputmode="tel" placeholder="010-0000-0000" value="${esc(p.phone || '')}"></div>
       </div>
       <label class="f">비고</label><input class="input" id="pNote" value="${esc(p.note || '')}">
+      <label class="f">가능 포지션 <span style="font-weight:500">(모든 팀 공통 · 포지션 추천에 사용)</span></label>
+      <div class="tagpick" id="pRoles">${ROLE_TAGS.map(x => `<button type="button" class="${p.roles.includes(x) ? 'on' : ''}" data-t="${x}">${x}</button>`).join('')}</div>
       <div class="section-title" style="margin-top:18px"><span>소속 팀과 역할</span></div>
       <div class="card list">${rows}</div>
-      <div class="muted small" style="margin:6px 4px 0">체크한 팀 명단에 들어가요. 체크를 빼면 그 팀 명단에서 빠져요 (지난 기록의 이름은 유지). 가능 포지션은 각 팀 팀원 탭에서 정해요.</div>
+      <div class="muted small" style="margin:6px 4px 0">체크한 팀 명단에 들어가요. 체크를 빼면 그 팀 명단에서 빠지고, 정보·가능 포지션은 그대로 남아 다시 넣어도 같아요.</div>
       <div class="section-title" style="margin-top:18px"><span style="display:inline-flex;align-items:center">${I.key}로그인</span></div>
       ${p.uid ? `<div class="card li" style="flex-wrap:wrap;gap:8px"><div class="grow"><b>아이디 ${esc(p.loginId || '')}</b> ${p.loginOff ? '<span class="chip absent" style="font-size:11.5px;padding:1px 8px">꺼짐</span>' : '<span class="chip ok" style="font-size:11.5px;padding:1px 8px">사용 중</span>'}
           <div class="d">${p.loginOff ? '다시 켜면 예전 비밀번호로 로그인해요' : '체크한 팀에 들어갈 수 있어요 · 팀이 2개 이상이면 처음에 팀을 골라요'}</div></div>
@@ -2121,7 +2129,7 @@ function openPersonAdmin(pid) {
   });
   const busy = b => el.querySelectorAll('.pf .btn, #pLogin').forEach(x => x.disabled = b);
   $('#pPhone', el).oninput = e => e.target.value = fmtPhone(e.target.value);
-  el.querySelectorAll('.pt-act').forEach(b => b.onclick = () => b.classList.toggle('on'));
+  el.querySelectorAll('.pt-act, #pRoles button').forEach(b => b.onclick = () => b.classList.toggle('on'));
   el.querySelectorAll('.pt-role').forEach(x => x.onchange = () => { x.closest('.pt-row').querySelector('.pt-on').checked = true; });
   if (!prev) { const n = $('#pName', el), i = $('#maId', el); n.addEventListener('input', () => { if (i && !i.dataset.touched) i.value = n.value.trim().replace(/\s.*$/, ''); }); i?.addEventListener('input', () => { i.dataset.touched = 1; }); }
   $('#pSave', el).onclick = async () => {
@@ -2139,7 +2147,7 @@ function openPersonAdmin(pid) {
     if (removed.length && !await confirmBox(`${removed.map(teamName).join(', ')} 명단에서 빠져요.\n지난 로테이션 기록의 이름은 그대로 남아요.${p.uid && !p.loginOff && !Object.keys(nt).length && !u?.admin ? '\n팀이 없으면 로그인할 수 없어요.' : ''}`, '저장')) return;
     const wantAdmin = $('#pAdmin', el)?.checked;
     if ($('#pAdmin', el) && wantAdmin !== !!u?.admin && !await confirmBox(wantAdmin ? `${name}님에게 전체 관리자 권한(메인 관리자와 동일)을 줄까요?` : `${name}님의 전체 관리자 권한을 뺄까요?`, '저장', !wantAdmin)) return;
-    Object.assign(p, { name, age: $('#pAge', el).value.trim(), phone: fmtPhone($('#pPhone', el).value), note: $('#pNote', el).value.trim(), teams: nt });
+    Object.assign(p, { name, age: $('#pAge', el).value.trim(), phone: fmtPhone($('#pPhone', el).value), note: $('#pNote', el).value.trim(), roles: normRoles([...el.querySelectorAll('#pRoles button.on')].map(b => b.dataset.t)), teams: nt });
     if (dup) p.sameNameOk = true;
     busy(true);
     try {
@@ -2216,7 +2224,7 @@ function renderAdminRoster() {
     <div class="card list">${list.length ? list.map(p => `<div class="li" style="flex-wrap:wrap;${active(p) ? '' : 'opacity:.5'}">
       <span class="avatar" style="width:34px;height:34px;border-radius:10px">${esc((p.name || '?')[0])}</span>
       <div class="grow"><b>${esc(p.name)}</b>${p.age ? ` <span class="muted small">${esc(p.age)}</span>` : ''}${isAdmin(p) ? ' <span class="role owner" style="font-size:11px">전체 관리자</span>' : ''}
-        <div class="d">${p.phone ? esc(p.phone) : '연락처 없음'}${p.note ? ` · ${esc(p.note)}` : ''}</div></div>
+        <div class="d">${p.phone ? esc(p.phone) : '연락처 없음'}${p.note ? ` · ${esc(p.note)}` : ''}${p.roles?.length ? ` · ${p.roles.map(esc).join('·')}` : ''}</div></div>
       ${p.uid ? `<span class="chip ${p.loginOff ? '' : 'ok'}" style="font-size:11px;padding:1px 7px;${p.loginOff ? 'opacity:.7' : ''}">${I.key}${esc(p.loginId || '')}${p.loginOff ? ' · 꺼짐' : ''}</span>` : '<span class="chip" style="font-size:11px;padding:1px 7px;opacity:.7">로그인 없음</span>'}
       <button class="btn sm ghost" data-act="personOpen" data-v="${p.id}">관리</button>
       <div class="tchips">${Object.entries(p.teams || {}).sort(([a], [b]) => (b === tf) - (a === tf)).map(([t, r]) => `<span class="chip"><span class="role ${r}">${ROLES[r] || '팀원'}</span>${esc(teamName(t))}${memOf(p, t)?.active === false ? ' · 비활동' : ''}</span>`).join('') || '<span class="chip absent">소속 팀 없음</span>'}</div>
@@ -2440,10 +2448,10 @@ async function openNamesImport(j, f) {
         const map = {};
         const t = store.teamId, scope = can.owner() ? null : t;
         for (const m of newMembers) {
-          const r = m.title || 'member', p = { id: uid('p_'), name: m.name, age: m.age || '', phone: '', note: m.note || '', teams: { [t]: can.owner() || roleOpts().includes(r) ? r : 'member' }, mids: {} };
-          const extra = { roles: m.roles || [], type: m.type || '팀원', active: m.active !== false, order: order++ };
+          const r = m.title || 'member', p = { id: uid('p_'), name: m.name, age: m.age || '', phone: '', note: m.note || '', roles: normRoles(m.roles), teams: { [t]: can.owner() || roleOpts().includes(r) ? r : 'member' }, mids: {} };
+          const extra = { type: m.type || '팀원', active: m.active !== false, order: order++ };
           await savePerson(p, null, { scope, mem: { [t]: extra } });
-          ms.push({ id: p.mids[t], name: m.name, ...extra });
+          ms.push({ id: p.mids[t], name: m.name, roles: p.roles, ...extra });
         }
         (j.members || []).forEach(m => { const x = find(m.name); if (x) (m.aliases || []).forEach(a => map[a] = x.id); });
         const idOf = v => !v ? null : /^[gn]:/.test(v) ? v : map[v] || find(v)?.id || GUEST + v;   // 명단에 없는 이름은 용병

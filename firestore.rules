@@ -58,11 +58,11 @@ service cloud.firestore {
         && request.resource.data.get('teams', {}).get(request.resource.data.editTeam, 'member') in grantable(request.resource.data.editTeam));
       allow delete: if isOwner();
     }
-    // 다른 팀 명단의 사람 정보 사본(이름·또래·연락처·비고·아이디)은 그 사람이 속한 팀의 교역자·팀장도 고칠 수 있음
+    // 다른 팀 명단의 사람 정보 사본(이름·또래·연락처·비고·아이디·가능 포지션)은 그 사람이 속한 팀의 교역자·팀장도 고칠 수 있음
     function mirrorEdit(tid) {
       let d = request.resource.data;
       return roleIn(d.get('editBy', '')) in ['pastor', 'leader']
-        && d.diff(resource.data).affectedKeys().hasOnly(['name', 'age', 'phone', 'note', 'loginId', 'editBy'])
+        && d.diff(resource.data).affectedKeys().hasOnly(['name', 'age', 'phone', 'note', 'loginId', 'roles', 'editBy'])
         && getAfter(/databases/$(database)/documents/people/$(d.pid)).data.get('teams', {}).keys().hasAll([d.editBy, tid]);
     }
 
