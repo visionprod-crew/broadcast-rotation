@@ -120,6 +120,7 @@ const topRole = teams => ROLE_ORDER.find(r => Object.values(teams).includes(r)) 
 const EMPTY_TEAM = () => ({ members: {}, rotations: {}, settings: { ...DEFAULT_SETTINGS }, acks: {} });
 // 사람 기록 (한 사람 = 기록 하나) — 로컬 모드 저장 위치
 const LS_PEOPLE = 'vfc-rotation:people';
+const LS_NAMES = 'vfc-rotation:names';   // 방송팀 전체 이름 목록 (용병 검색용: 이름·또래·소속 팀만)
 const DEL = Symbol('del');   // applyOps에서 필드 지우기
 // 같은 사람 찾기용 이름: 끝의 직함과 띄어쓰기를 뺌 ('이현준 강도사' → '이현준')
 const nameKey = n => String(n || '').replace(/\s*(강도사|전도사|목사|교역자|부팀장|팀장)$/, '').replace(/\s+/g, '');
@@ -229,10 +230,11 @@ class LocalStore {
   _people() { return lsGet(LS_PEOPLE, {}); }
   async listPeople() { return Object.entries(this._people()).map(([id, p]) => ({ ...clone(p), id })); }
   async getPerson(pid) { const p = this._people()[pid]; return p ? { ...clone(p), id: pid } : null; }
+  async listNames() { return Object.entries(lsGet(LS_NAMES, {})).map(([id, x]) => ({ ...x, id })); }
   async loadTeamAll(t) { const d = this._teamData(t); return { members: clone(d.members || {}), rotations: clone(d.rotations || {}), settings: { ...DEFAULT_SETTINGS, ...(d.settings || {}) } }; }
   // 여러 문서를 한 번에: { op: 'set'|'merge'|'update'|'delete', path: ['people', id] | ['members', 팀, id] | ['users', uid], data }
   async applyOps(ops) {
-    const ppl = this._people(), teams = {};
+    const ppl = this._people(), names = lsGet(LS_NAMES, {}), teams = {};
     const put = (o, data) => {
       for (const [k, v] of Object.entries(data || {})) {
         const ks = k.split('.'); let x = o; ks.slice(0, -1).forEach(y => x = (x[y] ||= {}));
@@ -242,6 +244,7 @@ class LocalStore {
     };
     for (const { op, path, data } of ops) {
       if (path[0] === 'people') { const id = path[1]; if (op === 'delete') delete ppl[id]; else ppl[id] = put(op === 'set' ? {} : (ppl[id] || {}), data); }
+      else if (path[0] === 'names') { const id = path[1]; if (op === 'delete') delete names[id]; else names[id] = put(op === 'set' ? {} : (names[id] || {}), data); }
       else if (path[0] === 'members') {
         const [, t, id] = path, d = teams[t] ||= this._teamData(t); d.members ||= {};
         if (op === 'delete') delete d.members[id]; else d.members[id] = put(op === 'set' ? {} : (d.members[id] || {}), data);
@@ -250,7 +253,7 @@ class LocalStore {
         if (op === 'delete') this.users = this.users.filter(x => x !== u); else put(u, data);
       }
     }
-    lsSet(LS_PEOPLE, ppl); this._persistUsers();
+    lsSet(LS_PEOPLE, ppl); lsSet(LS_NAMES, names); this._persistUsers();
     for (const [t, d] of Object.entries(teams)) this._teamSave(t, d);
     if (!(this.teamId in teams)) this._emit();
   }
@@ -393,7 +396,7 @@ class FirebaseStore {
     if (this.adminUnsubs?.length && this.adminKey === key) return;
     this.stopAdmin(); this.adminKey = key; this.adminUnsubs = [];
     const { F } = this, U = this.adminUnsubs, since = addDays(todayISO(), -92), obj = s => { const o = {}; s.forEach(d => o[d.id] = d.data()); return o; };
-    const snap = {}, fire = () => this.adminCb?.(snap, this.adminUsersLive, this.adminPeopleLive, this.adminPeopleErr);
+    const snap = {}, fire = () => this.adminCb?.(snap, this.adminUsersLive, this.adminPeopleLive, this.adminPeopleErr, this.adminNamesLive);
     for (const { id: t } of this.teams) {
       const S = snap[t] = { members: {}, rotations: {}, settings: { ...DEFAULT_SETTINGS }, acks: {}, _got: 0 };
       const got = () => { S._got++; fire(); };
@@ -412,8 +415,9 @@ class FirebaseStore {
     // 사람 기록 (한 사람 = 기록 하나)
     U.push(F.onSnapshot(F.collection(this.db, 'people'), x => { this.adminPeopleErr = null; this.adminPeopleLive = x.docs.map(d => ({ ...d.data(), id: d.id })); fire(); },
       e => { console.warn('people', e.code); this.adminPeopleErr = e.code || e.message; fire(); }));
+    U.push(F.onSnapshot(F.collection(this.db, 'names'), x => { this.adminNamesLive = x.docs.map(d => ({ ...d.data(), id: d.id })); fire(); }, e => console.warn('names', e.code)));
   }
-  stopAdmin() { (this.adminUnsubs || []).forEach(f => f()); this.adminUnsubs = []; this.adminKey = null; this.adminUsersLive = this.adminPeopleLive = undefined; }
+  stopAdmin() { (this.adminUnsubs || []).forEach(f => f()); this.adminUnsubs = []; this.adminKey = null; this.adminUsersLive = this.adminPeopleLive = this.adminNamesLive = undefined; }
   enterTeam(t, quiet) {
     this.stopAdmin();
     this._stopTeam(); this.teamId = t;
@@ -549,6 +553,7 @@ class FirebaseStore {
   // ── 사람 기록 ──
   async listPeople() { const s = await this.F.getDocs(this.F.collection(this.db, 'people')); return s.docs.map(d => ({ ...d.data(), id: d.id })); }
   async getPerson(pid) { const s = await this.F.getDoc(this.F.doc(this.db, 'people', pid)); return s.exists() ? { ...s.data(), id: pid } : null; }
+  async listNames() { const s = await this.F.getDocs(this.F.collection(this.db, 'names')); return s.docs.map(d => ({ ...d.data(), id: d.id })); }
   async loadTeamAll(t) {
     const { F } = this, obj = s => { const o = {}; s.forEach(d => o[d.id] = d.data()); return o; };
     const [m, r, st] = await Promise.all([F.getDocs(this.col('members', t)), F.getDocs(this.col('rotations', t)), F.getDoc(this.ref('settings', 'main', t))]);
@@ -1295,6 +1300,7 @@ async function delDraft() {
 }
 
 /* ── 이름 선택 시트 ── */
+const dirCache = { at: 0, list: null };   // 방송팀 전체 이름 목록 (1분 동안 다시 안 읽음)
 function openPicker(k) {
   const slot = SLOTS.find(s => s.k === k), multi = MULTI.find(m => m.k === k);
   const title = slot ? `${slot.cam}${slot.pos ? ' · ' + slot.pos : ''}` : multi.label;
@@ -1304,11 +1310,14 @@ function openPicker(k) {
   const an = analyze(draft.date).data;
   const el = openSheet({
     title, body: `<div class="row" style="margin-bottom:10px"><div class="searchbox grow" style="margin:0">${I.search}<input class="input" id="pq" placeholder="이름 검색"></div><button class="btn hide-wide" id="pkAn">${I.chart}분석</button></div><div id="pl"></div>
-      <div class="grp">용병</div>
+      <div class="grp">용병 · 다른 방송팀에서 찾기</div>
       <div class="card" style="padding:12px">
-        <div class="row"><input class="input grow" id="guestName" placeholder="용병 이름 입력" maxlength="20" enterkeyhint="done"><button class="btn primary" id="guestAdd">${multi ? '추가' : '선택'}</button></div>
+        <div class="searchbox" style="margin:0">${I.search}<input class="input" id="gq" placeholder="방송팀 전체에서 이름 검색"></div>
+        <div id="gList" class="row" style="flex-wrap:wrap;gap:6px;margin-top:10px"></div>
         <div id="guestChips" class="row" style="flex-wrap:wrap;gap:6px;margin-top:10px"></div>
-        <div class="muted small" style="margin-top:8px">명단에 저장되지 않고 이 날짜 로테이션에만 이름이 들어가요.</div>
+        <button type="button" class="btn sm ghost" id="gManual" style="margin-top:10px">${I.pen}명단에 없는 사람 직접 입력하기</button>
+        <div class="row" id="gManualBox" style="margin-top:10px;display:none"><input class="input grow" id="guestName" placeholder="이름 입력" maxlength="20" enterkeyhint="done"><button class="btn primary" id="guestAdd">${multi ? '추가' : '선택'}</button></div>
+        <div class="muted small" style="margin-top:8px">어느 쪽으로 넣어도 이 날짜 로테이션에만 '이름(용병)'으로 들어가요.</div>
       </div>`,
     foot: multi ? `<button class="btn grow" data-act="clr">모두 해제</button><button class="btn primary grow" data-act="ok">완료</button>` : `<button class="btn grow" data-act="clr">비우기 ( - )</button>`,
   });
@@ -1346,9 +1355,25 @@ function openPicker(k) {
       else { draft[k] = id; closeSheet(el); renderEditorBody(); }
     });
     const gs = [...new Set([...(multi ? sel : [sel]).filter(isGuest), ...recentGuests()])];
-    $('#guestChips', el).innerHTML = gs.length ? gs.map(g => { const on = multi ? sel.includes(g) : sel === g; return `<button class="chip ${on ? 'spare' : ''}" data-g="${esc(g)}" style="padding:6px 12px;font-size:13.5px">${on ? '✓ ' : ''}${esc(guestName(g))}</button>`; }).join('') : '';
+    $('#guestChips', el).innerHTML = gs.length ? `<span class="muted small" style="width:100%">최근 용병</span>` + gs.map(g => { const on = multi ? sel.includes(g) : sel === g; return `<button class="chip ${on ? 'spare' : ''}" data-g="${esc(g)}" style="padding:6px 12px;font-size:13.5px">${on ? '✓ ' : ''}${esc(guestName(g))}</button>`; }).join('') : '';
     $('#guestChips', el).querySelectorAll('[data-g]').forEach(b => b.onclick = () => pickGuest(b.dataset.g, true));
+    drawDir();
   };
+  // 방송팀 전체 이름 목록에서 (이 팀 명단에 있는 사람은 위 목록에 있으니 빼고)
+  let dir = dirCache.at > Date.now() - 60000 ? dirCache.list : null, dirErr = '', gq = '';
+  const here = new Set(Object.values(D().members).flatMap(m => [m.pid, m.name]).filter(Boolean));
+  const drawDir = () => {
+    const box = $('#gList', el); if (!box) return;
+    if (dirErr) { box.innerHTML = `<span class="muted small">방송팀 전체 목록을 불러오지 못했어요. 아래 '직접 입력하기'를 써주세요.</span>`; return; }
+    if (!dir) { box.innerHTML = '<span class="muted small">불러오는 중…</span>'; return; }
+    const list = dir.filter(x => x.teams?.length && !x.teams.includes(store.teamId) && !here.has(x.id) && !here.has(x.name) && (!gq || x.name.includes(gq)))
+      .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+    const g = x => GUEST + x.name;
+    box.innerHTML = list.length ? list.map(x => { const on = multi ? sel.includes(g(x)) : sel === g(x); return `<button class="chip ${on ? 'spare' : ''}" data-dg="${esc(g(x))}" style="padding:6px 12px;font-size:13.5px">${on ? '✓ ' : ''}${esc(x.name)}${x.age ? ` <span class="muted" style="font-size:11.5px">${esc(x.age)}</span>` : ''}</button>`; }).join('')
+      : `<span class="muted small">${gq ? '찾는 이름이 없어요. 아래 \'직접 입력하기\'를 써주세요.' : '다른 팀 사람이 없어요'}</span>`;
+    box.querySelectorAll('[data-dg]').forEach(b => b.onclick = () => pickGuest(b.dataset.dg, true));
+  };
+  if (!dir) store.listNames().then(x => { dir = dirCache.list = x; dirCache.at = Date.now(); drawDir(); }).catch(e => { dirErr = e.code || e.message; drawDir(); });
   const pickGuest = (g, toggle) => {
     if (multi) { sel = sel.includes(g) ? (toggle ? sel.filter(x => x !== g) : sel) : [...sel, g]; draw(); }
     else { draft[k] = g; closeSheet(el); renderEditorBody(); }
@@ -1363,6 +1388,8 @@ function openPicker(k) {
     $('#guestName', el).value = ''; pickGuest(GUEST + name, false);
   };
   $('#guestAdd', el).onclick = addGuest;
+  $('#gq', el).oninput = e => { gq = e.target.value.trim(); drawDir(); };
+  $('#gManual', el).onclick = () => { $('#gManualBox', el).style.display = ''; $('#gManual', el).style.display = 'none'; $('#guestName', el).focus(); };
   $('#guestName', el).onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addGuest(); } };
 }
 
@@ -1767,12 +1794,13 @@ const normRoles = arr => [...new Set(arr || [])].sort((a, b) => { const i = ROLE
 const sharedOf = p => [p.name, p.age || '', p.phone || '', p.note || '', loginOf(p), normRoles(p.roles).join(',')].join('\u0001');
 const personDoc = p => JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'id' && !k.startsWith('_')))));
 const teamSize = t => Object.keys(t === store.teamId ? D().members : adminSnap[t]?.members || {}).length;
-let adminPeople = null, adminPeopleErr = null;
+let adminPeople = null, adminPeopleErr = null, adminNames = null;
 
 // 저장할 문서 목록. scope: 교역자·팀장이 자기 팀만 바꿀 때 그 팀 (메인·전체 관리자는 null)
 function personOps(p, prev, scope, mem = {}) {
   const ops = [], id = p.id;
   ops.push({ op: 'set', path: ['people', id], data: { ...personDoc(p), roles: normRoles(p.roles), teams: p.teams || {}, mids: p.mids || {}, ...(scope ? { editTeam: scope } : {}), updatedAt: Date.now() } });
+  ops.push({ op: 'set', path: ['names', id], data: { name: p.name, age: p.age || '', teams: Object.keys(p.teams || {}), ...(scope ? { editTeam: scope } : {}) } });   // 용병 검색용 이름 목록
   const shared = { name: p.name, age: p.age || '', phone: p.phone || '', note: p.note || '', loginId: loginOf(p), roles: normRoles(p.roles) };
   const sharedChanged = !prev || sharedOf(p) !== sharedOf(prev);
   for (const [t, role] of Object.entries(p.teams || {})) {
@@ -1817,7 +1845,7 @@ const personFromMember = (m, t) => ({ id: m.pid || uid('p_'), name: m.name, age:
 
 /* ── 옮기기·정리하기: 전체 명단·계정·사람 기록을 맞춰보고 할 일을 계산 (메인·전체 관리자) ──
  * 같은 이름(또는 계정의 명단 연결) = 같은 사람으로 묶음. 이름이 조금 다른 경우('이현준 강도사'·'이현준')는 체크한 것만 합침 */
-function planPeople({ teamIds, members, users, people, join = new Set(), split = new Set() }) {
+function planPeople({ teamIds, members, users, people, names = null, join = new Set(), split = new Set() }) {
   const orig = {}, P = {};
   people.forEach(p => { orig[p.id] = p; P[p.id] = { ...clone(p), teams: { ...(p.teams || {}) }, mids: { ...(p.mids || {}) }, roles: p.roles || [], _noRoles: !Array.isArray(p.roles) }; });
   const uBy = {}; users.forEach(u => uBy[u.uid] = u);
@@ -1934,10 +1962,14 @@ function planPeople({ teamIds, members, users, people, join = new Set(), split =
       const u = uBy[p.uid], on = !p.loginOff;
       if (!u || u.name !== p.name || u.pid !== p.id || canon(u.teams) !== canon(on ? p.teams : {}) || canon(u.memberIds) !== canon(on ? pickKeys(p.mids, Object.keys(p.teams)) : {})) stale = true;
     }
+    const nm = names?.find(x => x.id === p.id);
+    if (names && (!nm || nm.name !== p.name || (nm.age || '') !== (p.age || '') || [...(nm.teams || [])].sort().join() !== Object.keys(p.teams).sort().join())) stale = true;
     p._stale = stale;
   }
-  const work = out.filter(p => p._stale).length + drop.length + similar.filter(x => !x.joined).length;
-  return { persons: out, drop, similar, conflicts, notes, dead, orig, work, fresh: !people.length };
+  const keep = new Set(out.map(p => p.id));
+  const deadNames = (names || []).filter(x => !keep.has(x.id) && !drop.includes(x.id)).map(x => x.id);
+  const work = out.filter(p => p._stale).length + drop.length + deadNames.length + similar.filter(x => !x.joined).length;
+  return { persons: out, drop, deadNames, similar, conflicts, notes, dead, orig, work, fresh: !people.length };
 }
 // 계산한 대로 저장 (한 번에)
 async function runPlan(plan, { split = new Set() } = {}) {
@@ -1954,6 +1986,7 @@ async function runPlan(plan, { split = new Set() } = {}) {
     ops.push(...personOps(p, plan.orig[p.id] || null, null, mem));
   }
   plan.drop.forEach(id => ops.push({ op: 'delete', path: ['people', id] }));
+  new Set([...plan.drop, ...(plan.deadNames || [])]).forEach(id => ops.push({ op: 'delete', path: ['names', id] }));
   await store.applyOps(ops);
   return ops.length;
 }
@@ -1975,7 +2008,7 @@ const teamName = t => store.teams.find(x => x.id === t)?.name || (t === MAIN_TEA
 function goTeam(t) {
   while (sheetStack.length) closeSheet();
   ui.ym = ymOf(todayISO()); ui.weekDate = null; ui.sideFocus = null; ui.tab = 'month';
-  if (t) store.enterTeam(t); else { adminSnapAt = 0; adminSnap = {}; adminUsers = null; adminPeople = null; store.leaveTeam(); }   // 전체 관리로 돌아오면 새로 받은 데이터로만 계산
+  if (t) store.enterTeam(t); else { adminSnapAt = 0; adminSnap = {}; adminUsers = null; adminPeople = null; adminNames = null; store.leaveTeam(); }   // 전체 관리로 돌아오면 새로 받은 데이터로만 계산
   window.scrollTo(0, 0);
 }
 function openTeamPicker() {
@@ -2006,6 +2039,7 @@ async function loadAdminUsers(force) {
   if (adminUsers && !force) return;
   try { adminUsers = await store.listAllUsers(); } catch (e) { adminUsers = []; toast('계정 목록을 불러오지 못했어요: ' + e.message); }
   try { adminPeople = await store.listPeople(); adminPeopleErr = null; } catch (e) { adminPeopleErr = e.code || e.message; }
+  try { adminNames = await store.listNames(); } catch { adminNames = null; }
   if (!store.teamId && store.user?.owner) { const y = window.scrollY; $('#app').innerHTML = renderAdminHome(); bindAdmin(); window.scrollTo(0, y); }
 }
 function bindAdmin() {}   // 검색 입력은 아래 공용 input/compositionend 처리에서
@@ -2027,11 +2061,12 @@ async function loadAdminSnaps(force) {
 let adminRedrawT = null;
 function startAdminData() {
   if (store.watchAdmin) {
-    store.watchAdmin((snap, users, people, perr) => {
+    store.watchAdmin((snap, users, people, perr, names) => {
       const ready = Object.values(snap).every(S => S.error || S._got >= 3);
       if (ready) { adminSnap = snap; adminSnapAt = Date.now(); }
       if (users) adminUsers = users;
       if (people) adminPeople = people;
+      if (names) adminNames = names;
       adminPeopleErr = perr || null;
       clearTimeout(adminRedrawT);
       adminRedrawT = setTimeout(() => { if (!store.teamId && store.user?.owner) redrawAdmin(); }, 150);
@@ -2176,7 +2211,7 @@ function openPersonAdmin(pid) {
     try {
       const q = clone(prev); q.teams = {}; q.mids = {}; if (q.uid) q.loginOff = true;
       await savePerson(q, prev);
-      await store.applyOps([...(q.uid ? [{ op: 'update', path: ['users', q.uid], data: { pid: DEL } }] : []), { op: 'delete', path: ['people', q.id] }]);
+      await store.applyOps([...(q.uid ? [{ op: 'update', path: ['users', q.uid], data: { pid: DEL } }] : []), { op: 'delete', path: ['people', q.id] }, { op: 'delete', path: ['names', q.id] }]);
       closeSheet(el); toast('삭제했어요'); adminRefresh();
     } catch (e) { busy(false); toast('삭제 실패: ' + e.message); }
   });
@@ -2184,7 +2219,7 @@ function openPersonAdmin(pid) {
 // 정리 계산 (화면에 바로 쓰는 실시간 데이터 기준)
 function rosterPlan(opts = {}) {
   if (!adminPeople || !adminUsers || !store.teams.every(t => adminSnap[t.id] && !adminSnap[t.id].error)) return null;
-  return planPeople({ teamIds: store.teams.map(t => t.id), members: Object.fromEntries(store.teams.map(t => [t.id, adminSnap[t.id].members || {}])), users: adminUsers, people: adminPeople, ...opts });
+  return planPeople({ teamIds: store.teams.map(t => t.id), members: Object.fromEntries(store.teams.map(t => [t.id, adminSnap[t.id].members || {}])), users: adminUsers, people: adminPeople, names: adminNames, ...opts });
 }
 function migrateCardHTML(plan) {
   const at = lsGet('vfc-rotation:backupAt', 0);

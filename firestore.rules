@@ -58,6 +58,13 @@ service cloud.firestore {
         && request.resource.data.get('teams', {}).get(request.resource.data.editTeam, 'member') in grantable(request.resource.data.editTeam));
       allow delete: if isOwner();
     }
+    // 방송팀 전체 이름 목록 (용병 검색용: 이름·또래·소속 팀만) — 로그인한 사람은 볼 수 있고, 사람 기록과 같이 씀
+    match /names/{pid} {
+      allow read: if isOwner() || hasProfile();
+      allow create, update: if isOwner() || (roleIn(request.resource.data.get('editTeam', '')) in ['pastor', 'leader']
+        && getAfter(/databases/$(database)/documents/people/$(pid)).data.get('editTeam', '') == request.resource.data.editTeam);
+      allow delete: if isOwner();
+    }
     // 다른 팀 명단의 사람 정보 사본(이름·또래·연락처·비고·아이디·가능 포지션)은 그 사람이 속한 팀의 교역자·팀장도 고칠 수 있음
     function mirrorEdit(tid) {
       let d = request.resource.data;
