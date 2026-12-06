@@ -231,6 +231,7 @@ class LocalStore {
   async listPeople() { return Object.entries(this._people()).map(([id, p]) => ({ ...clone(p), id })); }
   async getPerson(pid) { const p = this._people()[pid]; return p ? { ...clone(p), id: pid } : null; }
   async listNames() { return Object.entries(lsGet(LS_NAMES, {})).map(([id, x]) => ({ ...x, id })); }
+  async listPushSubsByUid() { return []; }
   async loadTeamAll(t) { const d = this._teamData(t); return { members: clone(d.members || {}), rotations: clone(d.rotations || {}), settings: { ...DEFAULT_SETTINGS, ...(d.settings || {}) } }; }
   // 여러 문서를 한 번에: { op: 'set'|'merge'|'update'|'delete', path: ['people', id] | ['members', 팀, id] | ['users', uid], data }
   async applyOps(ops) {
@@ -612,6 +613,12 @@ class FirebaseStore {
   async savePushSub(id, data) { await this.F.setDoc(this.F.doc(this.db, 'pushSubs', id), this._clean(data), { merge: true }); }
   async deletePushSub(id) { try { await this.F.deleteDoc(this.F.doc(this.db, 'pushSubs', id)); } catch {} }
   async listMySubs() { const q = this.F.query(this.F.collection(this.db, 'pushSubs'), this.F.where('uid', '==', this.user.uid)); return (await this.F.getDocs(q)).docs.map(d => ({ id: d.id, ...d.data() })); }
+  // 다른 팀 용병: 계정(uid)으로 알림 등록 찾기
+  async listPushSubsByUid(uids) {
+    const { F, db } = this, out = new Map();
+    for (let i = 0; i < uids.length; i += 30) (await F.getDocs(F.query(F.collection(db, 'pushSubs'), F.where('uid', 'in', uids.slice(i, i + 30))))).forEach(d => out.set(d.id, { id: d.id, ...d.data() }));
+    return [...out.values()];
+  }
   async listPushSubs(memberIds) {
     const { F, db } = this, out = new Map(), t = this.teamId;
     const fields = [`memberIds.${t}`, ...(t === MAIN_TEAM ? ['memberId'] : [])];   // 예전 등록(memberId)은 기존 팀 것
@@ -713,6 +720,20 @@ function notifyTargets(r, withSpare) {
   if (withSpare) (r.spare || []).forEach(id => { if (member(id) && !ids.includes(id)) ids.push(id); });
   return ids;
 }
+// 포지션에 배정된 용병 → 방송팀 전체 이름 목록에서 같은 이름을 찾아 계정(uid) 연결 (다른 팀 사람이면 폰 알림 가능)
+function guestTargets(r, withSpare) {
+  const gs = []; SLOTS.forEach(s => { const id = r[s.k]; if (isGuest(id) && !gs.includes(id)) gs.push(id); });
+  if (withSpare) (r.spare || []).forEach(id => { if (isGuest(id) && !gs.includes(id)) gs.push(id); });
+  return gs;
+}
+async function loadDir() {
+  if (dirCache.list && dirCache.at > Date.now() - 60000) return dirCache.list;
+  dirCache.list = await store.listNames(); dirCache.at = Date.now(); return dirCache.list;
+}
+async function guestInfo(gids) {
+  let dir = []; try { dir = await loadDir(); } catch {}
+  return gids.map(gid => { const name = guestName(gid), hit = dir.filter(x => x.name === name && !(x.teams || []).includes(store.teamId)); return { gid, name, uid: (hit.find(x => x.uid) || {}).uid || null, known: hit.length > 0 }; });
+}
 const fmtTime = t => { const d = new Date(t); return `${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 function smsHref(nums, body) {
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
@@ -802,16 +823,23 @@ function pushBannerHTML() {
   return `<div class="card pushbanner"><div class="grow"><b>📲 포지션 알림을 폰으로 받아보세요</b><div class="small muted">${st === 'ios-home' ? '아이폰은 홈 화면에 추가한 앱에서 켤 수 있어요' : '배정되면 잠금화면으로 알려드려요'}</div></div>
     <button class="btn sm primary" data-act="pushOn">${st === 'ios-home' ? '방법 보기' : '알림 켜기'}</button><button class="iconbtn" data-act="pushHide" aria-label="닫기" style="width:30px;height:30px;border:0;background:none">${I.x}</button></div>`;
 }
-async function sendPositionPush(r, ids) {
+async function sendPositionPush(r, ids, guests = []) {
   if (!PUSH.configured()) return { sent: 0, none: true };
   const subs = await store.listPushSubs(ids);
-  if (!subs.length) return { sent: 0, subs: 0 };
-  const url = location.origin + location.pathname;
+  const gl = guests.filter(g => g.uid), have = new Set(subs.map(s => s.id));
+  const gsubs = gl.length ? (await store.listPushSubsByUid([...new Set(gl.map(g => g.uid))])).filter(s => !have.has(s.id)) : [];
+  if (!subs.length && !gsubs.length) return { sent: 0, subs: 0 };
+  const url = location.origin + location.pathname, title = `📣 ${dotDate(r.date).slice(5)}(${dow(r.date)}) 포지션 알림 [담당리더 : ${store.user.name}]`;
   const items = subs.map(s => {
     const ps = positionsOf(r, s.memberId);
-    return { sub: { endpoint: s.endpoint, keys: s.keys }, payload: { title: `📣 ${dotDate(r.date).slice(5)}(${dow(r.date)}) 포지션 알림 [담당리더 : ${store.user.name}]`, body: `${member(s.memberId)?.name || ''}님 · ${ps.length ? ps.join(', ') : '예비/휴가'}\n앱에서 '확인했어요'를 눌러주세요`, url, tag: 'pos-' + r.date } };
+    return { sub: { endpoint: s.endpoint, keys: s.keys }, payload: { title, body: `${member(s.memberId)?.name || ''}님 · ${ps.length ? ps.join(', ') : '예비/휴가'}\n앱에서 '확인했어요'를 눌러주세요`, url, tag: 'pos-' + r.date } };
   });
-  const res = await fetch(CFG.pushApi, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await store.idToken() }, body: JSON.stringify({ items }) });
+  for (const s of gsubs) {
+    const g = gl.find(x => x.uid === s.uid), ps = positionsOf(r, g.gid);
+    items.push({ sub: { endpoint: s.endpoint, keys: s.keys }, _who: 'u:' + s.uid, payload: { title, body: `${g.name}님 · ${D().settings.teamName} 용병\n${ps.length ? ps.join(', ') : '예비/휴가'}`, url, tag: `pos-${store.teamId}-${r.date}` } });
+  }
+  subs.push(...gsubs.map(s => ({ ...s, memberId: 'u:' + s.uid })));
+  const res = await fetch(CFG.pushApi, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await store.idToken() }, body: JSON.stringify({ items: items.map(({ _who, ...x }) => x) }) });
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(j.error || res.status);
   const gone = (j.results || []).filter(x => x.gone).map(x => subs.find(s => s.endpoint === x.endpoint)?.id).filter(Boolean);
@@ -823,7 +851,7 @@ async function sendPositionPush(r, ids) {
 function openNotify(date) {
   let withSpare = false;
   const el = openSheet({ title: `${dotDate(date).slice(5)}(${dow(date)}) 포지션 알림`, body: '<div id="ntBody"></div>', wide: true });
-  let subMembers = null;
+  let subMembers = null, guests = [], subGuests = null;
   // 카톡 공유용 이미지: 탭 시점에 바로 공유할 수 있도록 미리 만들어 둠 (iOS는 공유를 탭 직후에만 허용)
   let img = { key: '', blob: null };
   const prepImg = async () => {
@@ -835,10 +863,21 @@ function openNotify(date) {
     const c = drawCardImage(r, st);
     c.toBlob(b => { if (img.key === key) img.blob = b; }, 'image/png');
   };
-  const loadSubs = async () => { if (!PUSH.configured()) return; try { subMembers = new Set((await store.listPushSubs(notifyTargets(D().rotations[date], true))).map(s => s.memberId)); draw(); } catch (e) { console.warn(e); } };
+  const loadSubs = async () => {
+    const r = D().rotations[date]; if (!r) return;
+    guests = await guestInfo(guestTargets(r, true)); draw();   // 다른 팀 용병
+    if (!PUSH.configured()) return;
+    try {
+      subMembers = new Set((await store.listPushSubs(notifyTargets(r, true))).map(s => s.memberId));
+      const us = [...new Set(guests.filter(g => g.uid).map(g => g.uid))];
+      subGuests = new Set(us.length ? (await store.listPushSubsByUid(us)).map(s => s.uid) : []);
+      draw();
+    } catch (e) { console.warn(e); }
+  };
   const draw = () => {
     const r = D().rotations[date]; if (!r) return;
     const ids = notifyTargets(r, withSpare);
+    const gNow = guestTargets(r, withSpare), gview = guests.filter(g => gNow.includes(g.gid));
     const acked = ids.filter(id => ackOf(r, id)).length;
     const nums = ids.map(id => (member(id).phone || '').replace(/\D/g, '')).filter(Boolean);
     const noPhone = ids.filter(id => !member(id).phone).map(id => member(id).name);
@@ -849,7 +888,10 @@ function openNotify(date) {
       <div class="card list">${ids.map(id => { const m = member(id), a = ackOf(r, id), ps = positionsOf(r, id); return `<div class="li" style="padding:11px 14px">
         <div class="grow"><b>${esc(m.name)}</b>${subMembers ? (subMembers.has(id) ? ' <span title="폰 알림 켜짐">📲</span>' : ' <span class="muted small" title="폰 알림 꺼짐">· 폰알림 X</span>') : ''} <span class="muted small">${ps.length ? ps.map(esc).join(', ') : '예비/휴가'}</span><div class="d">${m.phone ? esc(m.phone) : '<span style="color:var(--danger)">연락처 없음</span>'}</div></div>
         ${a ? `<span class="chip spare">✓ ${fmtTime(a.at)}</span>` : r.notifiedAt ? '<span class="chip">미확인</span>' : ''}
-      </div>`; }).join('') || '<div class="empty">포지션에 배정된 팀원이 없어요</div>'}</div>
+      </div>`; }).join('')}${gview.map(g => { const ps = positionsOf(r, g.gid); return `<div class="li" style="padding:11px 14px">
+        <div class="grow"><b>${esc(g.name)}</b> <span class="muted small">(용병)</span>${g.uid && subGuests ? (subGuests.has(g.uid) ? ' <span title="폰 알림 켜짐">📲</span>' : ' <span class="muted small" title="폰 알림 꺼짐">· 폰알림 X</span>') : ''} <span class="muted small">${ps.length ? ps.map(esc).join(', ') : '예비/휴가'}</span>
+          <div class="d">${g.uid ? '다른 팀 · 앱 알림을 보내면 폰 알림으로 안내돼요' : g.known ? '다른 팀 · 로그인이 없어 폰 알림을 못 받아요' : '명단에 없는 사람 · 알림을 못 받아요'}</div></div>
+      </div>`; }).join('')}${ids.length || gview.length ? '' : '<div class="empty">포지션에 배정된 팀원이 없어요</div>'}</div>
       <div style="display:grid;gap:8px;margin-top:14px">
         <button class="btn primary" id="ntApp" style="height:48px">🔔 ${r.notifiedAt ? '앱 알림 다시 보내기 (확인 초기화)' : '앱 알림 보내기'}</button>
         <a class="btn" id="ntSms" href="${smsHref(nums, noticeText(r))}" style="height:48px">💬 단체 문자 보내기 (${nums.length}명)</a>
@@ -863,7 +905,7 @@ function openNotify(date) {
       try {
         await store.saveRotation({ ...clone(r), notifiedAt: Date.now(), notifiedBy: store.user.name });
         let msg = '앱 알림을 보냈어요';
-        try { const p = await sendPositionPush(r, ids); if (!p.none) msg += ` · 폰 알림 ${p.sent}명${p.failed ? ` (실패 ${p.failed})` : ''}`; }
+        try { const p = await sendPositionPush(r, ids, gview); if (!p.none) msg += ` · 폰 알림 ${p.sent}명${p.failed ? ` (실패 ${p.failed})` : ''}`; }
         catch (e) { msg += ` · 폰 알림 실패: ${e.message}`; }
         toast(msg); loadSubs();
       } catch (e) { toast('실패: ' + e.message); }
@@ -1800,7 +1842,7 @@ let adminPeople = null, adminPeopleErr = null, adminNames = null;
 function personOps(p, prev, scope, mem = {}) {
   const ops = [], id = p.id;
   ops.push({ op: 'set', path: ['people', id], data: { ...personDoc(p), roles: normRoles(p.roles), teams: p.teams || {}, mids: p.mids || {}, ...(scope ? { editTeam: scope } : {}), updatedAt: Date.now() } });
-  ops.push({ op: 'set', path: ['names', id], data: { name: p.name, age: p.age || '', teams: Object.keys(p.teams || {}), ...(scope ? { editTeam: scope } : {}) } });   // 용병 검색용 이름 목록
+  ops.push({ op: 'set', path: ['names', id], data: { name: p.name, age: p.age || '', teams: Object.keys(p.teams || {}), ...(loginOf(p) ? { uid: p.uid } : {}), ...(scope ? { editTeam: scope } : {}) } });   // 용병 검색·알림용 이름 목록
   const shared = { name: p.name, age: p.age || '', phone: p.phone || '', note: p.note || '', loginId: loginOf(p), roles: normRoles(p.roles) };
   const sharedChanged = !prev || sharedOf(p) !== sharedOf(prev);
   for (const [t, role] of Object.entries(p.teams || {})) {
@@ -1963,7 +2005,7 @@ function planPeople({ teamIds, members, users, people, names = null, join = new 
       if (!u || u.name !== p.name || u.pid !== p.id || canon(u.teams) !== canon(on ? p.teams : {}) || canon(u.memberIds) !== canon(on ? pickKeys(p.mids, Object.keys(p.teams)) : {})) stale = true;
     }
     const nm = names?.find(x => x.id === p.id);
-    if (names && (!nm || nm.name !== p.name || (nm.age || '') !== (p.age || '') || [...(nm.teams || [])].sort().join() !== Object.keys(p.teams).sort().join())) stale = true;
+    if (names && (!nm || nm.name !== p.name || (nm.age || '') !== (p.age || '') || [...(nm.teams || [])].sort().join() !== Object.keys(p.teams).sort().join() || (nm.uid || '') !== (loginOf(p) ? p.uid : ''))) stale = true;
     p._stale = stale;
   }
   const keep = new Set(out.map(p => p.id));
