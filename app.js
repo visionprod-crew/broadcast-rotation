@@ -117,7 +117,7 @@ const MAIN_TEAM = 'main';   // 기존 3시예배 방송팀 (기존 데이터 위
 const teamsOf = d => d?.teams || (d?.role && d.role !== 'owner' ? { [d.teamId || MAIN_TEAM]: d.role } : {});
 const memberIdsOf = d => d?.memberIds || (d?.memberId ? { [d.teamId || MAIN_TEAM]: d.memberId } : {});
 const topRole = teams => ROLE_ORDER.find(r => Object.values(teams).includes(r)) || 'member';
-const EMPTY_TEAM = () => ({ members: {}, rotations: {}, settings: { ...DEFAULT_SETTINGS }, acks: {} });
+const EMPTY_TEAM = () => ({ members: {}, rotations: {}, settings: { ...DEFAULT_SETTINGS }, acks: {}, avail: {} });
 // 사람 기록 (한 사람 = 기록 하나) — 로컬 모드 저장 위치
 const LS_PEOPLE = 'vfc-rotation:people';
 const LS_NAMES = 'vfc-rotation:names';   // 방송팀 전체 이름 목록 (용병 검색용: 이름·또래·소속 팀만)
@@ -294,7 +294,9 @@ class LocalStore {
     this._save();
   }
   async saveAck(date, memberId) { (this.data.acks ||= {})[`${date}_${memberId}`] = { date, memberId, uid: this.user.uid, at: Date.now() }; this._save(); }
-  async replaceAll(d) { this.data = { ...clone(d), acks: this.data.acks || {} }; this._save(); }
+  async saveAvail(date, memberId, ans) { (this.data.avail ||= {})[`${date}_${memberId}`] = { date, memberId, uid: this.user.uid, ans, at: Date.now() }; this._save(); }
+  async setTeamFlag(k, v) { this.data.settings = { ...this.data.settings, [k]: v }; this._save(); }
+  async replaceAll(d) { this.data = { ...clone(d), acks: this.data.acks || {}, avail: this.data.avail || {} }; this._save(); }
 }
 
 /* ───────── Firebase 저장소 (로그인 + 실시간 공유) ───────── */
@@ -448,6 +450,8 @@ class FirebaseStore {
     }, e => this._err(e)));
     // 알림 확인 기록은 최근 것만
     U.push(F.onSnapshot(F.query(this.col('acks'), F.where('date', '>=', addDays(todayISO(), -21))), s => { const o = {}; s.forEach(d => o[d.id] = d.data()); this.data.acks = o; this._emit(); }, e => console.warn('acks', e.code)));
+    // 참석 여부 응답 (다가오는 예배 것만)
+    U.push(F.onSnapshot(F.query(this.col('avail'), F.where('date', '>=', addDays(todayISO(), -7))), s => { const o = {}; s.forEach(d => o[d.id] = d.data()); this.data.avail = o; this._emit(); }, e => console.warn('avail', e.code)));
   }
   // 6개월 이전 기록 (지난 달 보기·전체 분석·백업 때 한 번만)
   ensureHistory() {
@@ -639,6 +643,14 @@ class FirebaseStore {
       });
     } catch (e) { throw new Error(e.code === 'permission-denied' ? '권한이 없어요. 관리자에게 보안 규칙 업데이트를 요청해주세요' : e.message); }
   }
+  async saveAvail(date, memberId, ans) {
+    try { await this.F.setDoc(this.ref('avail', `${date}_${memberId}`), { date, memberId, uid: this.user.uid, ans, at: Date.now() }); }
+    catch (e) { throw new Error(e.code === 'permission-denied' ? '권한이 없어요 (관리자: Firebase 보안 규칙 업데이트 필요)' : e.message); }
+  }
+  async setTeamFlag(k, v) {
+    try { await this.F.setDoc(this.ref('settings', 'main'), { [k]: v }, { merge: true }); }
+    catch (e) { throw new Error(e.code === 'permission-denied' ? '권한이 없어요 (관리자: Firebase 보안 규칙 업데이트 필요)' : e.message); }
+  }
   async saveAck(date, memberId) {
     try { await this.F.setDoc(this.ref('acks', `${date}_${memberId}`), { date, memberId, uid: this.user.uid, at: Date.now() }); }
     catch (e) { throw new Error(e.code === 'permission-denied' ? '확인 기능 권한이 아직 설정되지 않았어요 (관리자: Firebase 보안 규칙 업데이트 필요)' : e.message); }
@@ -742,7 +754,71 @@ function smsHref(nums, body) {
 }
 function noticeText(r) { return `📣 포지션 알림 [담당리더 : ${store.user?.name || ''}]\n${weekText(r)}\n\n앱에서 내 포지션을 확인하고 '확인했어요'를 눌러주세요 👉 ${location.origin + location.pathname}`; }
 function myBannerHTML() {
-  return pushBannerHTML() + myNextHTML();
+  return pushBannerHTML() + availAskHTML() + myNextHTML();
+}
+/* ── 참석 여부 확인 (팀 설정에서 켠 팀만) ──
+ * 교역자·팀장·부팀장이 날짜 카드에서 '참석 여부 묻기' → 팀원은 참석/불참 선택 → 카드의 '참여 가능' 줄·현황 창에서 확인 */
+const availOn = () => !!D().settings?.availCheck;
+const availOf = (date, id) => D().avail?.[`${date}_${id}`] || null;
+const availTargets = () => Object.values(D().members).filter(m => m.active !== false && titleOf(m) !== 'pastor').map(m => m.id);   // 활동 중인 팀원 (교역자 제외)
+function availStats(r) {
+  const ids = availTargets(), yes = [], no = [], none = [];
+  ids.forEach(id => { const a = availOf(r.date, id); (a?.ans === 'yes' ? yes : a?.ans === 'no' ? no : none).push(id); });
+  return { ids, yes, no, none };
+}
+function availAskHTML() {
+  if (!availOn()) return '';
+  const me = myMemberId(); if (!me || !availTargets().includes(me)) return '';
+  const today = todayISO();
+  return Object.values(D().rotations).filter(r => r.availReq && r.date >= today && !availOf(r.date, me)).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3)
+    .map(r => `<div class="mybanner card" style="flex-wrap:wrap">
+      <div class="grow"><div class="small muted" style="font-weight:700">🙋 참석 여부 확인${r.availReq.by ? ` [${esc(r.availReq.by)}]` : ''}</div>
+        <div class="mb-pos">${dotDate(r.date).slice(5)}(${dow(r.date)}) 예배 참석 가능하신가요?</div></div>
+      <div class="row" style="gap:6px"><button class="btn sm primary" data-act="availAns" data-v="${r.date}|yes">참석</button><button class="btn sm" data-act="availAns" data-v="${r.date}|no">불참</button></div>
+    </div>`).join('');
+}
+async function sendAvailPush(r, ids) {
+  if (!PUSH.configured()) return { none: true };
+  const subs = await store.listPushSubs(ids);
+  if (!subs.length) return { sent: 0 };
+  const url = location.origin + location.pathname;
+  const items = subs.map(s => ({ sub: { endpoint: s.endpoint, keys: s.keys }, payload: { title: `🙋 ${dotDate(r.date).slice(5)}(${dow(r.date)}) 예배 참석 여부`, body: `${member(s.memberId)?.name || ''}님, 참석 가능하신가요?\n앱에서 참석/불참을 눌러주세요 · ${D().settings.teamName}`, url, tag: `avail-${store.teamId}-${r.date}` } }));
+  const res = await fetch(CFG.pushApi, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await store.idToken() }, body: JSON.stringify({ items }) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.error || res.status);
+  for (const id of (j.results || []).filter(x => x.gone).map(x => subs.find(s => s.endpoint === x.endpoint)?.id).filter(Boolean)) await store.deletePushSub(id);
+  return { sent: new Set((j.results || []).filter(x => x.ok).map(x => subs.find(s => s.endpoint === x.endpoint)?.memberId)).size };
+}
+function openAvail(date) {
+  const el = openSheet({ title: `${dotDate(date).slice(5)}(${dow(date)}) 참여 가능 인원 현황`, body: '<div id="avBody"></div>', wide: true });
+  let subs = null;
+  const loadSubs = async () => { if (!PUSH.configured()) return; try { subs = new Set((await store.listPushSubs(availTargets())).map(s => s.memberId)); draw(); } catch (e) { console.warn(e); } };
+  const draw = () => {
+    const r = D().rotations[date]; if (!r) return;
+    const st = availStats(r), nm = id => member(id)?.name || '';
+    const grp = (title, ids, cls, push) => `<div class="section-title">${title} <span class="muted small" style="font-weight:600;margin-left:4px">${ids.length}명</span></div>
+      <div class="card" style="padding:12px 14px">${ids.length ? `<div class="row" style="flex-wrap:wrap;gap:6px">${ids.map(id => { const a = availOf(date, id); return `<span class="chip ${cls}">${esc(nm(id))}${push && subs?.has(id) ? ' 📲' : ''}${a ? ` <small style="opacity:.7;font-weight:500">${fmtTime(a.at)}</small>` : ''}</span>`; }).join('')}</div>` : '<span class="muted small">없음</span>'}</div>`;
+    $('#avBody', el).innerHTML = `
+      <div class="banner" style="margin-bottom:4px">${r.availReq ? `<b>참석 여부를 물어봤어요</b> · ${fmtTime(r.availReq.at)}${r.availReq.by ? ` · ${esc(r.availReq.by)}` : ''}${r.availReq.lastAt ? `<br>다시 알림 · ${fmtTime(r.availReq.lastAt)}` : ''}` : '아직 묻지 않았어요. 묻기를 누르면 팀원 앱 맨 위에 참석/불참 버튼이 보이고, 폰 알림을 켠 사람에게는 알림도 가요.'}</div>
+      ${grp('참석', st.yes, 'spare')}${grp('불참', st.no, 'absent')}${grp('미응답', st.none, '', true)}
+      <button class="btn primary" id="avAsk" style="height:48px;width:100%;margin-top:14px">🙋 ${r.availReq ? `미응답자에게 다시 알림 (${st.none.length}명)` : `참석 여부 묻기 (${st.ids.length}명)`}</button>
+      <p class="muted small" style="margin:8px 2px 0">활동 중인 팀원에게 물어요 (교역자 제외). ${PUSH.configured() ? '📲 표시는 폰 알림을 켠 사람이에요. ' : ''}포지션을 고를 때도 참석/불참이 같이 보여요.</p>`;
+    const btn = $('#avAsk', el); btn.disabled = !!r.availReq && !st.none.length;
+    btn.onclick = async () => {
+      const first = !r.availReq, to = first ? st.ids : st.none;
+      if (!to.length) return;
+      btn.disabled = true; btn.textContent = '보내는 중…';
+      try {
+        await store.saveRotation({ ...clone(r), availReq: first ? { at: Date.now(), by: store.user.name } : { ...r.availReq, lastAt: Date.now() } });
+        let msg = first ? '참석 여부를 물어봤어요' : '미응답자에게 다시 알렸어요';
+        try { const p = await sendAvailPush(r, to); if (!p.none) msg += ` · 폰 알림 ${p.sent}명`; } catch (e) { msg += ` · 폰 알림 실패: ${e.message}`; }
+        toast(msg);
+      } catch (e) { toast('실패: ' + e.message); }
+      draw();
+    };
+  };
+  draw(); loadSubs();
+  const off = () => draw(); store.subscribe(off); el._onClose = () => store.listeners.delete(off);
 }
 function myNextHTML() {
   const me = myMemberId(); if (!me) return '';
@@ -1294,9 +1370,22 @@ function renderSvc(r, isNext, isPast) {
     <div class="svc-foot">
       <div class="line"><span class="k">예비/휴가</span>${chips(r.spare, 'spare')}</div>
       <div class="line"><span class="k">불참</span>${r.absent?.length ? r.absent.map(id => `<span class="chip absent">${esc(nameOf(id))}${r.selfAbsent?.[id] ? '<small style="opacity:.75;font-weight:500">· 본인</small>' : ''}</span>`).join('') : chips(r.absent, 'absent')}</div>
+      ${availOn() && !isPast ? availLineHTML(r, me) : ''}
       ${msgs.length ? `<div class="line">${msgs.map(t => `<span class="chip warn">⚠︎ ${esc(t)}</span>`).join('')}</div>` : ''}
     </div>
   </article>`;
+}
+// 카드의 '참여 가능' 줄: 교역자·팀장·부팀장은 현황, 팀원은 내 참석/불참
+function availLineHTML(r, me) {
+  if (can.editRotation()) {
+    const st = availStats(r);
+    return `<div class="line"><span class="k">참여 가능</span>${r.availReq
+      ? `<button class="btn sm ghost" data-act="avail" data-v="${r.date}" style="height:30px;padding:0 10px;gap:6px"><span class="chip spare" style="margin:0">참석 ${st.yes.length}</span><span class="chip absent" style="margin:0">불참 ${st.no.length}</span><span class="chip" style="margin:0">미응답 ${st.none.length}</span>${I.chev}</button>`
+      : `<button class="btn sm ghost" data-act="avail" data-v="${r.date}" style="height:30px;padding:0 10px">🙋 참석 여부 묻기</button>`}</div>`;
+  }
+  if (!r.availReq || !me || !availTargets().includes(me)) return '';
+  const a = availOf(r.date, me)?.ans;
+  return `<div class="line"><span class="k">내 참석</span><button class="btn sm ${a === 'yes' ? 'primary' : 'ghost'}" data-act="availAns" data-v="${r.date}|yes" style="height:30px">참석</button><button class="btn sm ${a === 'no' ? 'danger' : 'ghost'}" data-act="availAns" data-v="${r.date}|no" style="height:30px">불참</button>${a ? '' : '<span class="muted small">아직 안 골랐어요</span>'}</div>`;
 }
 function renderTable(rots) {
   const head = `<tr><th>날짜</th>${SLOTS.filter(s => s.k !== 'main2').map(s => `<th>${s.k === 'main1' ? 'Cam1, 2<small>Main1, 2</small>' : s.k === 'jib' ? 'Cam7<small>Jimmy Jib</small>' : s.pos ? `${s.cam}<small>${s.pos}</small>` : s.cam}</th>`).join('')}<th>예비/휴가</th><th>불참</th></tr>`;
@@ -1382,6 +1471,7 @@ function openPicker(k) {
       if (k !== 'absent' && absent.has(m.id)) badges.push('<span class="chip absent">불참</span>');
       if (k !== 'spare' && spare.has(m.id)) badges.push('<span class="chip spare">예비/휴가</span>');
       if (k === 'absent' && w[m.id]) badges.length = 0, badges.push(`<span class="chip warn">${esc(w[m.id].join(', '))} 배정됨</span>`);
+      if (availOn() && draft?.date) { const av = availOf(draft.date, m.id)?.ans; if (av) badges.push(av === 'yes' ? '<span class="chip spare">참석 가능</span>' : '<span class="chip absent">불참 예정</span>'); }
       (m.roles || []).forEach(t => badges.push(`<span class="chip tag">${esc(t)}</span>`));
       const c = monthCounts[m.id]?.n || 0;
       const a = an[m.id], pn = slot ? POS_NAME[slot.k] : null;
@@ -1782,6 +1872,15 @@ function renderSettings() {
     </div>
     ${can.owner() ? `<div class="card list" style="margin-top:14px">${li('adminHome', I.people, '전체 관리 화면으로', '모든 방송팀 · 전체 계정 관리')}</div>` : ''}
     ${can.manageUsers() ? `<div class="muted small" style="margin:14px 4px 0">로그인은 <b>팀원</b> 탭에서 관리해요. 팀원을 눌러 정보·역할·로그인을 한 곳에서 바꿀 수 있어요.</div>` : ''}
+    ${can.editRotation() ? `<div class="section-title">참석 여부 확인</div>
+    <div class="card" style="padding:14px 16px">
+      <div class="switch" style="margin:0;padding:0;border:0"><div><b>이 팀에서 사용하기</b><div class="muted small">${st.availCheck ? '켜짐 · 날짜 카드에 \'참여 가능\' 줄이 보여요' : '꺼짐'}</div></div><button type="button" class="tgl ${st.availCheck ? 'on' : ''}" data-act="availToggle" aria-label="참석 여부 확인 켜기"></button></div>
+      <div class="muted small" style="line-height:1.75;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">예배 전에 팀원들의 참석 가능 여부를 미리 모으는 기능이에요.<br>
+        ① 날짜 카드의 <b>참여 가능</b> 줄에서 <b>참석 여부 묻기</b>를 누르면 팀원에게 알림이 가요.<br>
+        ② 팀원은 앱 맨 위에 뜨는 창이나 날짜 카드에서 <b>참석 / 불참</b>을 골라요.<br>
+        ③ 교역자·팀장·부팀장은 카드의 <b>참여 가능 인원 현황</b>에서 참석·불참·미응답을 보고, 미응답자에게만 다시 알릴 수 있어요. 포지션을 고를 때도 참석/불참이 같이 보여요.<br>
+        필요 없는 팀은 꺼두면 화면에 나타나지 않아요. 교역자·팀장·부팀장이 켜고 끌 수 있고, 교역자에게는 묻지 않아요.</div>
+    </div>` : ''}
     ${can.owner() ? `
     <div class="section-title">팀 설정</div>
     <div class="card list">${li('editTexts', I.pen, '팀 이름 · 예배 요일 · 카드 문구', `${svcDayName()} · ${esc(st.teamName)} / ${esc(st.cardTitle)}${st.footer ? ' / ' + esc(st.footer) : ''}`)}</div>` : ''}
@@ -2596,6 +2695,16 @@ const ACT = {
   memf: v => { ui.memFilter = v; saveUI(); rerender(); },
   openMember: v => openMemberEditor(v),
   memberAn: v => openMemberAnalysis(v),
+  avail: v => openAvail(v),
+  availAns: async v => {
+    const [d, a] = v.split('|'), me = myMemberId();
+    if (!me) return toast('명단에서 내 이름을 찾지 못했어요. 팀장에게 문의해 주세요');
+    try { await store.saveAvail(d, me, a); toast(a === 'yes' ? `${dotDate(d).slice(5)} 참석으로 알렸어요` : `${dotDate(d).slice(5)} 불참으로 알렸어요`); } catch (e) { toast('실패: ' + e.message); }
+  },
+  availToggle: async () => {
+    const v = !D().settings.availCheck;
+    try { await store.setTeamFlag('availCheck', v); toast(v ? '참석 여부 확인을 켰어요' : '참석 여부 확인을 껐어요'); } catch (e) { toast('실패: ' + e.message); }
+  },
   notify: async v => { if (v < todayISO() && !await confirmBox(`${dotDate(v)}은(는) 이미 지난 날짜예요.\n그래도 알림 창을 열까요?`, '열기')) return; openNotify(v); },
   pushOn: () => enablePush(),
   pushOff: () => disablePush(),

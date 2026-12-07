@@ -93,6 +93,14 @@ service cloud.firestore {
         && isMe(tid, edit.memberId);
     }
 
+    // 참석 여부 확인: 켜고 끄기는 교역자·팀장·부팀장 (설정 문서의 availCheck만)
+    function availFlagOnly() { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['availCheck']); }
+    // 참석 여부 응답: 본인 것만, 문서 id = 날짜_명단id
+    function availOk(tid, id) {
+      let d = request.resource.data;
+      return viewer(tid) && d.uid == request.auth.uid && id == d.date + '_' + d.memberId && d.ans in ['yes', 'no'] && isMe(tid, d.memberId);
+    }
+
     // 기존 3시예배 방송팀(main) — 최상위 컬렉션
     match /rotations/{date} {
       allow read: if viewer('main');
@@ -100,7 +108,8 @@ service cloud.firestore {
       allow update: if staff('main') || (viewer('main') && selfAbsentOnly('main'));
     }
     match /members/{id} { allow read: if viewer('main'); allow create, delete: if leader('main'); allow update: if leader('main') || mirrorEdit('main'); }
-    match /settings/{id} { allow read: if viewer('main'); allow write: if isOwner(); }
+    match /settings/{id} { allow read: if viewer('main'); allow write: if isOwner(); allow update: if staff('main') && availFlagOnly(); }
+    match /avail/{id} { allow read: if viewer('main'); allow create, update: if availOk('main', id); allow delete: if staff('main'); }
     match /acks/{id} {
       allow read: if viewer('main');
       allow create, update: if viewer('main') && request.resource.data.uid == request.auth.uid;
@@ -114,7 +123,8 @@ service cloud.firestore {
       allow update: if staff(tid) || (viewer(tid) && selfAbsentOnly(tid));
     }
     match /teams/{tid}/members/{id} { allow read: if viewer(tid); allow create, delete: if leader(tid); allow update: if leader(tid) || mirrorEdit(tid); }
-    match /teams/{tid}/settings/{id} { allow read: if viewer(tid); allow write: if isOwner(); }
+    match /teams/{tid}/settings/{id} { allow read: if viewer(tid); allow write: if isOwner(); allow update: if staff(tid) && availFlagOnly(); }
+    match /teams/{tid}/avail/{id} { allow read: if viewer(tid); allow create, update: if availOk(tid, id); allow delete: if staff(tid); }
     match /teams/{tid}/acks/{id} {
       allow read: if viewer(tid);
       allow create, update: if viewer(tid) && request.resource.data.uid == request.auth.uid;
