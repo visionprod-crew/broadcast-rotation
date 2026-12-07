@@ -520,7 +520,7 @@ class FirebaseStore {
     catch (e) {
       if (e.code !== 'auth/email-already-in-use') throw this._authMsg(e);
       const ex = (await this.listAllUsers()).find(u => u.loginId === loginId);
-      if (!ex) throw new Error(`'${loginId}'는 예전에 삭제된 계정의 아이디라 다시 쓸 수 없어요. 다른 아이디(예: ${loginId}2)로 만들어 주세요`);
+      if (!ex) throw new Error(`'${loginId}'는 예전에 삭제된 계정의 아이디예요. 전체 관리 → 설정 → '예전에 삭제된 아이디 정리'에서 지우면 다시 쓸 수 있어요 (또는 다른 아이디로 만들어 주세요)`);
       if (ex.role === 'owner') throw new Error('이미 사용 중인 아이디예요');
       await F.updateDoc(F.doc(db, 'users', ex.uid), { teams: { ...ex.teams, ...teams }, memberIds: { ...ex.memberIds, ...memberIds }, editTeam, ...(admin ? { admin: true } : {}) });
       return 'added';
@@ -588,7 +588,7 @@ class FirebaseStore {
       if (e.code !== 'auth/email-already-in-use') throw this._authMsg(e);
       const q = await F.getDocs(F.query(F.collection(db, 'users'), F.where('loginId', '==', loginId)));
       const ex = q.docs[0], v = ex?.data();
-      if (!ex) throw new Error(`'${loginId}'는 예전에 삭제된 계정의 아이디라 다시 쓸 수 없어요. 다른 아이디(예: ${loginId}2)로 만들어 주세요`);
+      if (!ex) throw new Error(`'${loginId}'는 예전에 삭제된 계정의 아이디예요. 전체 관리 → 설정 → '예전에 삭제된 아이디 정리'에서 지우면 다시 쓸 수 있어요 (또는 다른 아이디로 만들어 주세요)`);
       if (v.role === 'owner' || (v.pid && v.pid !== pid)) throw new Error('이미 다른 사람이 쓰는 아이디예요');
       if (nameKey(v.name) !== nameKey(name)) throw new Error(`'${loginId}'는 ${v.name}님의 아이디예요`);
       return { how: 'relinked', uid: ex.id };
@@ -1778,12 +1778,12 @@ async function openMemberEditor(id) {
   const loginHTML = !can.manageUsers() ? '' : `<div class="section-title" style="margin-top:18px"><span style="display:inline-flex;align-items:center">${I.key}로그인</span></div>${
     p.uid ? `<div class="card li" style="flex-wrap:wrap;gap:8px"><div class="grow"><b>아이디 ${esc(p.loginId || '')}</b> ${p.loginOff ? '<span class="chip absent" style="font-size:11.5px;padding:1px 8px">꺼짐</span>' : '<span class="chip ok" style="font-size:11.5px;padding:1px 8px">사용 중</span>'}
         <div class="d">${p.loginOff ? '다시 켜면 예전 비밀번호로 로그인해요' : '권한은 위의 역할을 따라가요'}</div></div>
-        ${me ? '<span class="muted small">내 계정</span>' : !mg ? '<span class="muted small">바꿀 권한이 없어요</span>' : owner || !others.length ? `<button type="button" class="btn sm ${p.loginOff ? 'primary' : 'danger'}" id="mLogin">${p.loginOff ? '다시 켜기' : '로그인 끄기'}</button>` : '<span class="muted small">다른 팀에도 있어 끄기는 전체 관리자가 해요</span>'}</div>`
+        ${me ? '<span class="muted small">내 계정</span>' : !mg ? '<span class="muted small">바꿀 권한이 없어요</span>' : `${!p.loginOff ? '<button type="button" class="btn sm" id="mReset">비밀번호 초기화</button>' : ''}${owner || !others.length ? `<button type="button" class="btn sm ${p.loginOff ? 'primary' : 'danger'}" id="mLogin">${p.loginOff ? '다시 켜기' : '로그인 끄기'}</button>` : ''}`}</div>`
     : mg ? loginInputs(p.name) : '<div class="card" style="padding:12px 14px"><span class="muted small">로그인이 없어요</span></div>'}`;
   const el = openSheet({
     title: isNew ? '팀원 추가' : editable ? '팀원 정보' : esc(p.name),
     body: `
-      <label class="f">이름 *</label><input class="input" id="mName" value="${esc(p.name)}" ${ro}>
+      <label class="f">이름 *${p.tag ? ` <span style="font-weight:500">(동명이인 구분 ${esc(p.tag)} · '${esc(dispName(p))}'로 보여요)</span>` : ''}</label><input class="input" id="mName" value="${esc(p.name)}" ${ro}>
       <div class="row" style="gap:10px">
         <div style="width:34%"><label class="f">또래 (연생)</label><input class="input" id="mAge" inputmode="numeric" maxlength="4" placeholder="예: 02" value="${esc(p.age || '')}" ${ro}></div>
         <div class="grow"><label class="f">연락처</label><input class="input" id="mPhone" inputmode="tel" placeholder="010-0000-0000" value="${esc(p.phone || '')}" ${ro}></div>
@@ -1811,7 +1811,19 @@ async function openMemberEditor(id) {
     const nr = roleLocked ? role : $('#mTitle', el).value;
     const lg = readLoginInputs(el, nr); if (lg.err) return toast(lg.err);
     const name = $('#mName', el).value.trim(); if (!name) return toast('이름을 입력해 주세요');
-    if (Object.values(D().members).some(x => x.name === name && x.id !== m.id)) return toast('같은 이름의 팀원이 이미 있어요');
+    // 같은 팀에 같은 이름 → 다른 사람이면 A·B로 구분
+    let tag = p.tag || '';
+    const same = Object.values(D().members).filter(x => x.id !== m.id && x.name.replace(/ [A-Z]$/, '') === name);
+    if (same.some(x => x.name === dispName({ name, tag }))) {
+      if (!await confirmBox(`'${dispName({ name, tag })}' 이름의 팀원이 이미 있어요.\n같은 사람이면 취소하고 그 팀원을 열어 주세요.\n다른 사람이면 '${name} A', '${name} B'처럼 구분해서 저장할게요.`, '다른 사람이에요')) return;
+      const used = same.map(x => (x.name.match(/ ([A-Z])$/) || [])[1]).filter(Boolean);
+      for (const x of same.filter(x => x.name === name && x.pid)) {   // 먼저 있던 사람은 A
+        try { const o = await store.getPerson(x.pid); if (o && !o.tag) { const t2 = nextTag(used); used.push(t2); await savePerson({ ...clone(o), tag: t2, sameNameOk: true }, o, { scope }); } }
+        catch (e) { return toast('먼저 있던 팀원을 구분하지 못했어요: ' + e.message); }
+      }
+      tag = nextTag(used); p.sameNameOk = true;
+    }
+    if (tag) p.tag = tag; else delete p.tag;
     Object.assign(p, { name, age: $('#mAge', el).value.trim(), phone: fmtPhone($('#mPhone', el).value), note: $('#mNote', el).value.trim(), roles: normRoles([...el.querySelectorAll('#mRoles button.on')].map(b => b.dataset.t)) });
     p.teams[t] = nr;
     const mem = { [t]: { active: $('#mActive', el).classList.contains('on'), ...(isNew ? { type: '팀원', order: teamSize(t) } : {}) } };
@@ -1826,6 +1838,7 @@ async function openMemberEditor(id) {
       closeSheet(el); toast(msg);
     } catch (e) { busy(false); toast('저장 실패: ' + e.message); }
   };
+  $('#mReset', el)?.addEventListener('click', () => resetPasswordFor(p));
   $('#mLogin', el)?.addEventListener('click', async () => {
     const off = !p.loginOff;
     if (!await confirmBox(off ? `${p.name}님의 로그인을 끌까요?\n명단은 그대로 남고 로그인만 막혀요. 나중에 다시 켤 수 있어요.` : `${p.name}님의 로그인을 다시 켤까요?`, off ? '끄기' : '켜기', off)) return;
@@ -1934,7 +1947,11 @@ const pickKeys = (o, keys) => Object.fromEntries(Object.entries(o || {}).filter(
 const loginOf = p => p?.uid && !p.loginOff ? (p.loginId || '') : '';
 // 가능 포지션: 사람마다 하나 (모든 팀 공통) — 정해진 순서로 정리
 const normRoles = arr => [...new Set(arr || [])].sort((a, b) => { const i = ROLE_TAGS.indexOf(a), j = ROLE_TAGS.indexOf(b); return (i < 0 ? 99 : i) - (j < 0 ? 99 : j) || String(a).localeCompare(String(b)); });
-const sharedOf = p => [p.name, p.age || '', p.phone || '', p.note || '', loginOf(p), normRoles(p.roles).join(',')].join('\u0001');
+// 동명이인 구분: 이름 뒤에 A·B… (화면·명단·알림에는 '김민수 A'로)
+const TAGS = ['A', 'B', 'C', 'D', 'E', 'F'];
+const dispName = p => p?.tag ? `${p.name} ${p.tag}` : (p?.name || '');
+const nextTag = used => TAGS.find(x => !used.includes(x)) || 'Z';
+const sharedOf = p => [dispName(p), p.age || '', p.phone || '', p.note || '', loginOf(p), normRoles(p.roles).join(',')].join('\u0001');
 const personDoc = p => JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'id' && !k.startsWith('_')))));
 const teamSize = t => Object.keys(t === store.teamId ? D().members : adminSnap[t]?.members || {}).length;
 let adminPeople = null, adminPeopleErr = null, adminNames = null;
@@ -1943,8 +1960,8 @@ let adminPeople = null, adminPeopleErr = null, adminNames = null;
 function personOps(p, prev, scope, mem = {}) {
   const ops = [], id = p.id;
   ops.push({ op: 'set', path: ['people', id], data: { ...personDoc(p), roles: normRoles(p.roles), teams: p.teams || {}, mids: p.mids || {}, ...(scope ? { editTeam: scope } : {}), updatedAt: Date.now() } });
-  ops.push({ op: 'set', path: ['names', id], data: { name: p.name, age: p.age || '', teams: Object.keys(p.teams || {}), ...(loginOf(p) ? { uid: p.uid } : {}), ...(scope ? { editTeam: scope } : {}) } });   // 용병 검색·알림용 이름 목록
-  const shared = { name: p.name, age: p.age || '', phone: p.phone || '', note: p.note || '', loginId: loginOf(p), roles: normRoles(p.roles) };
+  ops.push({ op: 'set', path: ['names', id], data: { name: dispName(p), age: p.age || '', teams: Object.keys(p.teams || {}), ...(loginOf(p) ? { uid: p.uid } : {}), ...(scope ? { editTeam: scope } : {}) } });   // 용병 검색·알림용 이름 목록
+  const shared = { name: dispName(p), age: p.age || '', phone: p.phone || '', note: p.note || '', loginId: loginOf(p), roles: normRoles(p.roles) };
   const sharedChanged = !prev || sharedOf(p) !== sharedOf(prev);
   for (const [t, role] of Object.entries(p.teams || {})) {
     const mid = p.mids?.[t]; if (!mid) continue;
@@ -1953,13 +1970,13 @@ function personOps(p, prev, scope, mem = {}) {
   }
   if (p.uid) {
     const on = !p.loginOff;
-    if (!scope) ops.push({ op: 'update', path: ['users', p.uid], data: { name: p.name, pid: id, teams: on ? { ...p.teams } : {}, memberIds: on ? pickKeys(p.mids, Object.keys(p.teams)) : {}, ...(on ? {} : { admin: false }) } });
-    else if (p.uid === store.user?.uid) { if (prev && prev.name !== p.name) ops.push({ op: 'update', path: ['users', p.uid], data: { name: p.name } }); }
+    if (!scope) ops.push({ op: 'update', path: ['users', p.uid], data: { name: dispName(p), pid: id, teams: on ? { ...p.teams } : {}, memberIds: on ? pickKeys(p.mids, Object.keys(p.teams)) : {}, ...(on ? {} : { admin: false }) } });
+    else if (p.uid === store.user?.uid) { if (prev && dispName(prev) !== dispName(p)) ops.push({ op: 'update', path: ['users', p.uid], data: { name: dispName(p) } }); }
     else {
       const r0 = prev?.uid === p.uid && !prev.loginOff ? prev.teams?.[scope] : undefined, r1 = on ? p.teams[scope] : undefined;
       const linkChanged = !prev || prev.uid !== p.uid || !!prev.loginOff !== !!p.loginOff, d = {};
       if (linkChanged || r0 !== r1 || prev.mids?.[scope] !== p.mids?.[scope]) { d[`teams.${scope}`] = r1 || DEL; d[`memberIds.${scope}`] = r1 ? p.mids[scope] : DEL; }
-      if (!prev || prev.name !== p.name) d.name = p.name;
+      if (!prev || dispName(prev) !== dispName(p)) d.name = dispName(p);
       if (Object.keys(d).length && (!prev?.teams?.[scope] || roleOpts().includes(prev.teams[scope]))) ops.push({ op: 'update', path: ['users', p.uid], data: { ...d, pid: id, editTeam: scope } });
     }
   }
@@ -1974,10 +1991,48 @@ async function savePerson(p, prev, { scope = null, mem = {} } = {}) {
   for (const t of Object.keys(prev?.teams || {})) if (!p.teams[t] && prev.mids?.[t]) await store.deleteMemberIn(t, prev.mids[t]);
   return p;
 }
+// 관리용 서버 (비밀번호 초기화 · 예전에 지운 아이디 정리) — 알림 서버와 같은 곳의 /api/admin
+const ADMIN_API = () => CFG.adminApi || (CFG.pushApi || '').replace(/\/push$/, '/admin');
+async function adminCall(action, body = {}) {
+  if (store.mode !== 'cloud' || !ADMIN_API()) throw new Error('클라우드 모드에서만 쓸 수 있어요');
+  const res = await fetch(ADMIN_API(), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await store.idToken() }, body: JSON.stringify({ action, ...body }) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.error || `서버 오류 (${res.status})`);
+  return j;
+}
+async function resetPasswordFor(p) {
+  const pw = await promptBox(`${p.name}님 비밀번호 초기화`, '새 비밀번호 (6자 이상) — 정한 비밀번호를 본인에게 알려주세요');
+  if (!pw) return;
+  if (pw.length < 6) return toast('비밀번호는 6자 이상이어야 해요');
+  try {
+    if (store.mode === 'local') await store.resetPassword(p.uid, pw); else await adminCall('resetPassword', { uid: p.uid, password: pw });
+    toast(`${p.name}님 비밀번호를 바꿨어요. 아이디 ${p.loginId} · 새 비밀번호를 알려주세요`);
+  } catch (e) { toast('초기화 실패: ' + e.message); }
+}
+// 예전에 지운 계정: 로그인 서버에만 남아 같은 아이디를 못 쓰는 것 → 확인 후 완전히 지움
+async function openOrphans() {
+  const el = openSheet({ title: '예전에 삭제된 아이디 정리', wide: true, body: '<div id="orBody"><span class="muted">불러오는 중…</span></div>', foot: `<button class="btn grow" data-close>닫기</button><button class="btn danger grow" id="orGo" disabled>지우기</button>` });
+  let list = [];
+  try { list = (await adminCall('orphans')).list || []; }
+  catch (e) { $('#orBody', el).innerHTML = `<div class="banner">${esc(e.message)}</div>`; return; }
+  $('#orBody', el).innerHTML = list.length ? `<p class="muted small" style="margin:0 2px 10px">계정 목록에서는 지워졌지만 로그인 서버에 남아 있어서, 같은 아이디로 새 로그인을 만들 수 없는 아이디예요. 지우면 이 아이디들을 다시 쓸 수 있어요. <b>지운 뒤에는 되돌릴 수 없어요.</b></p>
+    <div class="card list">${list.map(o => `<label class="li" style="gap:10px;cursor:pointer"><input type="checkbox" class="or-on" data-uid="${esc(o.uid)}" checked style="width:20px;height:20px;flex:none"><div class="grow"><b>${esc(o.loginId)}</b><div class="d">${o.createdAt ? `만든 날 ${new Date(o.createdAt).toLocaleDateString('ko-KR')}` : ''}${o.lastLoginAt ? ` · 마지막 로그인 ${new Date(o.lastLoginAt).toLocaleDateString('ko-KR')}` : ''}</div></div></label>`).join('')}</div>`
+    : '<div class="card" style="padding:18px;text-align:center"><span class="muted">정리할 아이디가 없어요</span></div>';
+  const go = $('#orGo', el), n = () => el.querySelectorAll('.or-on:checked').length;
+  const upd = () => { go.disabled = !n(); go.textContent = n() ? `${n()}개 지우기` : '지우기'; };
+  el.querySelectorAll('.or-on').forEach(x => x.onchange = upd); upd();
+  go.onclick = async () => {
+    const uids = [...el.querySelectorAll('.or-on:checked')].map(x => x.dataset.uid), names = list.filter(o => uids.includes(o.uid)).map(o => o.loginId);
+    if (!await confirmBox(`아이디 ${names.length}개를 로그인 서버에서 완전히 지울까요?\n${names.join(', ')}\n\n지운 뒤에는 되돌릴 수 없어요.`, '지우기', true)) return;
+    go.disabled = true;
+    try { const j = await adminCall('deleteOrphans', { uids }); toast(`${(j.deleted || []).length}개를 지웠어요. 이제 이 아이디들을 다시 쓸 수 있어요`); closeSheet(el); }
+    catch (e) { go.disabled = false; toast('실패: ' + e.message); }
+  };
+}
 // 로그인 만들기 (같은 아이디가 연결 안 된 채 있으면 그 계정을 연결)
 async function createLoginFor(p, loginId, pw, scope) {
   const teams = scope ? pickKeys(p.teams, [scope]) : { ...p.teams };
-  const r = await store.createLogin({ loginId, pw, name: p.name, teams, memberIds: pickKeys(p.mids, Object.keys(teams)), pid: p.id });
+  const r = await store.createLogin({ loginId, pw, name: dispName(p), teams, memberIds: pickKeys(p.mids, Object.keys(teams)), pid: p.id });
   const prev = clone(p);
   Object.assign(p, { uid: r.uid, loginId, loginOff: false });
   await savePerson(p, prev, { scope });
@@ -2010,7 +2065,7 @@ function planPeople({ teamIds, members, users, people, names = null, join = new 
   }
   const uLinked = new Set(Object.values(P).map(p => p.uid).filter(Boolean));
   // 2) 묶을 대상: 사람 기록 / 연결 안 된 명단 / 연결 안 된 계정
-  const items = Object.values(P).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map(p => ({ k: 'p', p, name: p.name }));
+  const items = Object.values(P).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map(p => ({ k: 'p', p, name: dispName(p) }));
   for (const t of teamIds) for (const m of Object.values(members[t] || {})) if (!linked.has(t + '|' + m.id)) items.push({ k: 'm', t, m, name: m.name });
   const dead = [];
   for (const u of users) {
@@ -2096,17 +2151,17 @@ function planPeople({ teamIds, members, users, people, names = null, join = new 
   const canon = o => JSON.stringify(Object.entries(o || {}).sort()), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   for (const p of out) {
     const o = orig[p.id], login = loginOf(p);
-    let stale = !o || !same([o.name, o.age || '', o.phone || '', o.note || '', canon(o.teams), canon(o.mids), o.uid || '', o.loginId || '', !!o.loginOff, normRoles(o.roles).join()], [p.name, p.age || '', p.phone || '', p.note || '', canon(p.teams), canon(p.mids), p.uid || '', p.loginId || '', !!p.loginOff, normRoles(p.roles).join()]) || !!p._add || !!p._dirty;
+    let stale = !o || !same([o.name, o.age || '', o.phone || '', o.note || '', canon(o.teams), canon(o.mids), o.uid || '', o.loginId || '', !!o.loginOff, normRoles(o.roles).join(), o.tag || ''], [p.name, p.age || '', p.phone || '', p.note || '', canon(p.teams), canon(p.mids), p.uid || '', p.loginId || '', !!p.loginOff, normRoles(p.roles).join(), p.tag || '']) || !!p._add || !!p._dirty;
     for (const [t, mid] of Object.entries(p.mids)) {
       const m = members[t]?.[mid]; if (!m) { stale = true; continue; }
-      if (m.pid !== p.id || m.name !== p.name || (m.age || '') !== (p.age || '') || (m.phone || '') !== (p.phone || '') || (m.note || '') !== (p.note || '') || (m.title ?? '') !== titleFromRole(p.teams[t]) || (m.loginId || '') !== login || normRoles(m.roles).join() !== normRoles(p.roles).join()) stale = true;
+      if (m.pid !== p.id || m.name !== dispName(p) || (m.age || '') !== (p.age || '') || (m.phone || '') !== (p.phone || '') || (m.note || '') !== (p.note || '') || (m.title ?? '') !== titleFromRole(p.teams[t]) || (m.loginId || '') !== login || normRoles(m.roles).join() !== normRoles(p.roles).join()) stale = true;
     }
     if (p.uid) {
       const u = uBy[p.uid], on = !p.loginOff;
-      if (!u || u.name !== p.name || u.pid !== p.id || canon(u.teams) !== canon(on ? p.teams : {}) || canon(u.memberIds) !== canon(on ? pickKeys(p.mids, Object.keys(p.teams)) : {})) stale = true;
+      if (!u || u.name !== dispName(p) || u.pid !== p.id || canon(u.teams) !== canon(on ? p.teams : {}) || canon(u.memberIds) !== canon(on ? pickKeys(p.mids, Object.keys(p.teams)) : {})) stale = true;
     }
     const nm = names?.find(x => x.id === p.id);
-    if (names && (!nm || nm.name !== p.name || (nm.age || '') !== (p.age || '') || [...(nm.teams || [])].sort().join() !== Object.keys(p.teams).sort().join() || (nm.uid || '') !== (loginOf(p) ? p.uid : ''))) stale = true;
+    if (names && (!nm || nm.name !== dispName(p) || (nm.age || '') !== (p.age || '') || [...(nm.teams || [])].sort().join() !== Object.keys(p.teams).sort().join() || (nm.uid || '') !== (loginOf(p) ? p.uid : ''))) stale = true;
     p._stale = stale;
   }
   const keep = new Set(out.map(p => p.id));
@@ -2121,8 +2176,15 @@ async function runPlan(plan, { split = new Set() } = {}) {
   if (now.length !== Object.keys(plan.orig).length || now.some(p => !plan.orig[p.id])) throw new Error('그 사이 명단이 바뀌었어요. 미리보기를 다시 열어주세요');
   const ops = [], sizes = {};
   const dismissed = new Set(plan.similar.filter(x => !x.joined).flatMap(x => x.names));
+  // 같은 이름인데 다른 사람으로 나눈 경우: A·B로 구분
+  for (const n of split) {
+    const ps = plan.persons.filter(p => dispName(p) === n && !p.tag).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    if (ps.length < 2) continue;
+    const used = plan.persons.filter(p => p.name === ps[0].name && p.tag).map(p => p.tag);
+    ps.forEach(p => { p.tag = nextTag(used); used.push(p.tag); p._stale = true; });
+  }
   for (const p of plan.persons) {
-    if ((dismissed.has(p.name) || split.has(p.name)) && !p.sameNameOk) { p.sameNameOk = true; p._stale = true; }
+    if ((dismissed.has(dispName(p)) || dismissed.has(p.name) || split.has(p.name)) && !p.sameNameOk) { p.sameNameOk = true; p._stale = true; }
     if (!p._stale) continue;
     const mem = {};
     for (const t of p._add || []) { p.mids[t] = uid('m_'); sizes[t] ??= Object.keys(adminSnap[t]?.members || {}).length; mem[t] = { type: '팀원', active: true, order: sizes[t]++ }; }
@@ -2268,7 +2330,7 @@ const userByUid = id => (adminUsers || []).find(u => u.uid === id);
 const memOf = (p, t) => adminSnap[t]?.members?.[p.mids?.[t]];
 const teamsText = p => Object.entries(p.teams || {}).map(([t, r]) => `${teamName(t)}(${ROLES[r] || '팀원'})`).join(', ') || '소속 팀 없음';
 // 팀별 사람 (옮기기 전엔 계정 기준)
-const whoList = () => adminPeople?.length ? adminPeople.map(p => ({ name: p.name, teams: p.teams || {}, loginId: loginOf(p) })) : (adminUsers || []).filter(u => u.role !== 'owner').map(u => ({ name: u.name, teams: u.teams || {}, loginId: u.loginId }));
+const whoList = () => adminPeople?.length ? adminPeople.map(p => ({ name: dispName(p), teams: p.teams || {}, loginId: loginOf(p) })) : (adminUsers || []).filter(u => u.role !== 'owner').map(u => ({ name: u.name, teams: u.teams || {}, loginId: u.loginId }));
 // 로컬 모드는 실시간 연동이 없어서 다시 읽음 (클라우드는 자동 반영)
 async function adminRefresh() { if (store.mode === 'local') { adminSnapAt = 0; await loadAdminSnaps(true); await loadAdminUsers(true); redrawAdmin(); } }
 function openPersonAdmin(pid) {
@@ -2285,8 +2347,9 @@ function openPersonAdmin(pid) {
     </div>`; }).join('');
   const adminBox = on => `<label class="card li adm-box" style="gap:10px;margin-top:8px;cursor:pointer"><input type="checkbox" id="pAdmin" ${on ? 'checked' : ''} style="width:20px;height:20px;flex:none"><div class="grow"><b>전체 관리자</b><div class="d">메인 관리자와 같은 권한 · 모든 팀과 명단을 관리해요</div></div></label>`;
   const el = openSheet({
-    title: prev ? esc(p.name) : '사람 추가', wide: true,
-    body: `<label class="f">이름 *</label><input class="input" id="pName" value="${esc(p.name)}">
+    title: prev ? esc(dispName(p)) : '사람 추가', wide: true,
+    body: `<div class="row" style="gap:10px;align-items:flex-end"><div class="grow"><label class="f">이름 *</label><input class="input" id="pName" value="${esc(p.name)}"></div>
+        <div style="width:30%"><label class="f">동명이인 구분</label><select class="input" id="pTag"><option value="">없음</option>${TAGS.map(x => `<option ${p.tag === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div>
       <div class="row" style="gap:10px">
         <div style="width:34%"><label class="f">또래 (연생)</label><input class="input" id="pAge" inputmode="numeric" maxlength="4" placeholder="예: 02" value="${esc(p.age || '')}"></div>
         <div class="grow"><label class="f">연락처</label><input class="input" id="pPhone" inputmode="tel" placeholder="010-0000-0000" value="${esc(p.phone || '')}"></div>
@@ -2300,7 +2363,7 @@ function openPersonAdmin(pid) {
       <div class="section-title" style="margin-top:18px"><span style="display:inline-flex;align-items:center">${I.key}로그인</span></div>
       ${p.uid ? `<div class="card li" style="flex-wrap:wrap;gap:8px"><div class="grow"><b>아이디 ${esc(p.loginId || '')}</b> ${p.loginOff ? '<span class="chip absent" style="font-size:11.5px;padding:1px 8px">꺼짐</span>' : '<span class="chip ok" style="font-size:11.5px;padding:1px 8px">사용 중</span>'}
           <div class="d">${p.loginOff ? '다시 켜면 예전 비밀번호로 로그인해요' : '체크한 팀에 들어갈 수 있어요 · 팀이 2개 이상이면 처음에 팀을 골라요'}</div></div>
-          ${me ? '<span class="muted small">내 계정</span>' : `<button type="button" class="btn sm ${p.loginOff ? 'primary' : 'danger'}" id="pLogin">${p.loginOff ? '다시 켜기' : '로그인 끄기'}</button>`}</div>
+          ${me ? '<span class="muted small">내 계정</span>' : `${!p.loginOff ? '<button type="button" class="btn sm" id="pReset">비밀번호 초기화</button>' : ''}<button type="button" class="btn sm ${p.loginOff ? 'primary' : 'danger'}" id="pLogin">${p.loginOff ? '다시 켜기' : '로그인 끄기'}</button>`}</div>
         ${!me && !p.loginOff ? adminBox(!!u?.admin) : ''}`
       : `${loginInputs(p.name)}${adminBox(false)}`}`,
     foot: `${prev && !me ? '<button class="btn danger" id="pDel">삭제</button>' : ''}<button class="btn grow" data-close>취소</button><button class="btn primary grow" id="pSave">저장</button>`,
@@ -2315,22 +2378,30 @@ function openPersonAdmin(pid) {
     const name = $('#pName', el).value.trim(); if (!name) return toast('이름을 입력해 주세요');
     const nt = {}, mem = {};
     el.querySelectorAll('.pt-row').forEach(r => { const t = r.dataset.t; if (r.querySelector('.pt-on').checked) { nt[t] = r.querySelector('.pt-role').value; mem[t] = { active: r.querySelector('.pt-act').classList.contains('on') }; } });
-    for (const t of Object.keys(nt)) {
-      const clash = Object.values(adminSnap[t]?.members || {}).find(m => m.name === name && m.id !== p.mids[t]);
-      if (clash) return toast(`${teamName(t)} 명단에 같은 이름(${name})이 이미 있어요`);
+    let tag = $('#pTag', el).value;
+    const dup = peopleList().find(x => x.id !== p.id && dispName(x) === dispName({ name, tag }));
+    if (dup) {
+      if (!await confirmBox(`'${dispName(dup)}' 이름의 사람이 이미 있어요 · ${teamsText(dup)}\n같은 사람이면 취소하고 그 사람을 열어 팀을 추가해 주세요.\n다른 사람이면 '${name} A', '${name} B'처럼 구분해서 저장할게요.`, '다른 사람이에요')) return;
+      const used = peopleList().filter(x => x.id !== p.id && x.name === name && x.tag).map(x => x.tag);
+      if (!dup.tag) { dup._newTag = nextTag(used); used.push(dup._newTag); }
+      tag = nextTag(used);
     }
-    const dup = (!prev || prev.name !== name) && peopleList().find(x => x.id !== p.id && x.name === name);
-    if (dup && !await confirmBox(`'${name}' 이름의 사람이 이미 있어요 · ${teamsText(dup)}\n같은 사람이면 취소하고 그 사람을 열어 팀을 추가해 주세요.\n다른 사람이면 계속하세요.`, '다른 사람이에요')) return;
+    for (const t of Object.keys(nt)) {
+      const clash = Object.values(adminSnap[t]?.members || {}).find(m => m.name === dispName({ name, tag }) && m.id !== p.mids[t]);
+      if (clash) return toast(`${teamName(t)} 명단에 같은 이름(${dispName({ name, tag })})이 이미 있어요`);
+    }
     const removed = Object.keys(p.teams).filter(t => !nt[t]);
     if (removed.length && !await confirmBox(`${removed.map(teamName).join(', ')} 명단에서 빠져요.\n지난 로테이션 기록의 이름은 그대로 남아요.${p.uid && !p.loginOff && !Object.keys(nt).length && !u?.admin ? '\n팀이 없으면 로그인할 수 없어요.' : ''}`, '저장')) return;
     const wantAdmin = $('#pAdmin', el)?.checked;
     if ($('#pAdmin', el) && wantAdmin !== !!u?.admin && !await confirmBox(wantAdmin ? `${name}님에게 전체 관리자 권한(메인 관리자와 동일)을 줄까요?` : `${name}님의 전체 관리자 권한을 뺄까요?`, '저장', !wantAdmin)) return;
     Object.assign(p, { name, age: $('#pAge', el).value.trim(), phone: fmtPhone($('#pPhone', el).value), note: $('#pNote', el).value.trim(), roles: normRoles([...el.querySelectorAll('#pRoles button.on')].map(b => b.dataset.t)), teams: nt });
+    if (tag) p.tag = tag; else delete p.tag;
     if (dup) p.sameNameOk = true;
     busy(true);
     try {
+      if (dup?._newTag) { const d0 = personById(dup.id); await savePerson({ ...clone(d0), tag: dup._newTag, sameNameOk: true }, d0); }
+      else if (dup && !dup.sameNameOk) await store.applyOps([{ op: 'merge', path: ['people', dup.id], data: { sameNameOk: true } }]);
       await savePerson(p, prev, { mem });
-      if (dup && !dup.sameNameOk) await store.applyOps([{ op: 'merge', path: ['people', dup.id], data: { sameNameOk: true } }]);
       let msg = prev ? '저장했어요' : '추가했어요';
       if (lg.pw) {
         try { const how = await createLoginFor(p, lg.id, lg.pw, null); msg += how === 'relinked' ? ` · 이미 있던 '${lg.id}' 로그인을 연결했어요` : ` · 로그인(${lg.id})을 만들었어요`; }
@@ -2340,6 +2411,7 @@ function openPersonAdmin(pid) {
       closeSheet(el); toast(msg); adminRefresh();
     } catch (e) { busy(false); toast('저장 실패: ' + e.message); }
   };
+  $('#pReset', el)?.addEventListener('click', () => resetPasswordFor(p));
   $('#pLogin', el)?.addEventListener('click', async () => {
     const off = !p.loginOff;
     if (!await confirmBox(off ? `${p.name}님의 로그인을 끌까요?\n명단은 그대로 남고 로그인만 막혀요. 나중에 다시 켤 수 있어요.` : `${p.name}님의 로그인을 다시 켤까요?`, off ? '끄기' : '켜기', off)) return;
@@ -2389,7 +2461,7 @@ function renderAdminRoster() {
   const active = p => { const ts = tf && !tf.startsWith('_') ? [tf] : Object.keys(p.teams || {}); return !ts.length || ts.some(t => memOf(p, t)?.active !== false); };
   const tIdx = p => Math.min(...Object.keys(p.teams || {}).map(t => store.teams.findIndex(x => x.id === t)).filter(i => i >= 0), 99);
   const rk = p => Math.min(...Object.values(tf && !tf.startsWith('_') ? { x: p.teams[tf] } : p.teams || {}).map(r => ROLE_ORDER.indexOf(r)), 9);
-  const list = ppl.filter(inTF).filter(p => rosterAll || active(p)).filter(p => !q || p.name.includes(q) || (p.phone || '').includes(q) || (p.loginId || '').includes(q))
+  const list = ppl.filter(inTF).filter(p => rosterAll || active(p)).filter(p => !q || dispName(p).includes(q) || (p.phone || '').includes(q) || (p.loginId || '').includes(q))
     .sort((a, b) => (tf ? 0 : tIdx(a) - tIdx(b)) || rk(a) - rk(b) || a.name.localeCompare(b.name, 'ko'));
   const cnt = f => ppl.filter(f).filter(p => rosterAll || active(p)).length;
   const cats = [['', '전체', cnt(() => true)], ...store.teams.map(t => [t.id, t.name, cnt(p => !!p.teams?.[t.id])]), ['_none', '소속 없음', cnt(p => !Object.keys(p.teams || {}).length)], ['_admin', '전체 관리자', cnt(isAdmin)]].filter(([v, , n]) => !v.startsWith('_') || n || v === tf);
@@ -2401,7 +2473,7 @@ function renderAdminRoster() {
     <div id="adBody">
     <div class="card list">${list.length ? list.map(p => `<div class="li" style="flex-wrap:wrap;${active(p) ? '' : 'opacity:.5'}">
       <span class="avatar" style="width:34px;height:34px;border-radius:10px">${esc((p.name || '?')[0])}</span>
-      <div class="grow"><b>${esc(p.name)}</b>${p.age ? ` <span class="muted small">${esc(p.age)}</span>` : ''}${isAdmin(p) ? ' <span class="role owner" style="font-size:11px">전체 관리자</span>' : ''}
+      <div class="grow"><b>${esc(dispName(p))}</b>${p.age ? ` <span class="muted small">${esc(p.age)}</span>` : ''}${isAdmin(p) ? ' <span class="role owner" style="font-size:11px">전체 관리자</span>' : ''}
         <div class="d">${p.phone ? esc(p.phone) : '연락처 없음'}${p.note ? ` · ${esc(p.note)}` : ''}${p.roles?.length ? ` · ${p.roles.map(esc).join('·')}` : ''}</div></div>
       ${p.uid ? `<span class="chip ${p.loginOff ? '' : 'ok'}" style="font-size:11px;padding:1px 7px;${p.loginOff ? 'opacity:.7' : ''}">${I.key}${esc(p.loginId || '')}${p.loginOff ? ' · 꺼짐' : ''}</span>` : '<span class="chip" style="font-size:11px;padding:1px 7px;opacity:.7">로그인 없음</span>'}
       <button class="btn sm ghost" data-act="personOpen" data-v="${p.id}">관리</button>
@@ -2509,7 +2581,7 @@ function renderAdminHome() {
       <div class="row" style="margin-top:8px"><button class="btn grow" data-act="teamAdd">${I.plus}새 팀 만들기</button></div>
       <p class="muted small" style="margin:8px 4px">예배 요일·공지 카드 문구는 각 팀에 들어가서 설정 → 팀 설정에서 바꿔요.</p>
       <div class="section-title">데이터</div>
-      <div class="card list">${li('backupAll', I.down, '전체 백업 받기', '모든 팀의 명단·로테이션·설정 + 계정 목록 + 사람 기록')}${li('planOpen', I.people, '명단 정리하기', '팀 명단·로그인·사람 기록이 맞는지 확인하고 맞춰요')}</div>
+      <div class="card list">${li('backupAll', I.down, '전체 백업 받기', '모든 팀의 명단·로테이션·설정 + 계정 목록 + 사람 기록')}${li('planOpen', I.people, '명단 정리하기', '팀 명단·로그인·사람 기록이 맞는지 확인하고 맞춰요')}${li('orphans', I.key, '예전에 삭제된 아이디 정리', '지운 계정의 아이디를 다시 쓸 수 있게 완전히 지워요')}</div>
       <div class="section-title">권한 안내</div>
       <div class="card" style="padding:14px;line-height:1.7;font-size:14px">
         <b>메인·전체 관리자</b> 모든 팀과 명단·로그인 관리<br><b>교역자·팀장</b> 로테이션·팀원 편집, 알림, 자기 팀 로그인 관리<br><b>부팀장</b> 로테이션 편집, 알림<br><b>팀원</b> 보기, 내 포지션 확인, 본인 불참 체크
@@ -2745,6 +2817,7 @@ const ACT = {
   personOpen: v => openPersonAdmin(v),
   personAdd: () => openPersonAdmin(null),
   planOpen: () => openPlan(),
+  orphans: () => openOrphans(),
   backupAll: () => backupAll().catch(e => toast('백업 실패: ' + e.message)),
   rosterAll: () => { rosterAll = !rosterAll; redrawAdmin(); },
   rosterEdit: v => { goTeam(v); ui.tab = 'members'; saveUI(); rerender(); },
