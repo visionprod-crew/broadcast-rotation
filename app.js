@@ -1237,7 +1237,9 @@ function renderMonth() {
   const counts = countsFor(rots);
   const people = Object.keys(counts).filter(id => counts[id].n > 0).length;
   const missingSundays = sundaysOf(ui.ym).filter(d => !D().rotations[d]);
-  const nextDate = rots.find(r => r.date >= today)?.date;
+  // '이번 주' = 오늘 이후 첫 예배 (보고 있는 달과 상관없이), 7일 안에 있을 때만
+  const nextAll = Object.keys(D().rotations).filter(d => d >= today).sort()[0];
+  const nextDate = nextAll && nextAll < addDays(today, 7) ? nextAll : null;
   let html = myBannerHTML() + `
     <div class="monthnav">
       <button class="iconbtn" data-act="ym" data-v="-1" aria-label="이전 달">${I.left}</button>
