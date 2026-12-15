@@ -6,9 +6,9 @@
 <meta name="theme-color" content="#1c1b1f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="SLS 방송팀">
-<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png?v=66">
-<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=66">
-<link rel="manifest" href="manifest.webmanifest?v=66">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png?v=67">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=67">
+<link rel="manifest" href="manifest.webmanifest?v=67">
 <title>SLS 방송팀 관리 시스템</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <style>
@@ -175,6 +175,31 @@ table.rt td.ab{color:var(--danger);font-size:12px;white-space:normal}
 @media(max-width:480px){.mem{flex-wrap:wrap}.mem-acts{width:100%;padding-left:52px}.mem-acts .btn{flex:1}}
 .callbtn{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--ok-soft);color:var(--ok);flex:none}
 .callbtn svg{width:18px;height:18px}
+.ck-prog{padding:14px 16px;display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.ck-prog.full{background:var(--ok-soft);border-color:var(--ok)}
+.ck-bar{height:8px;border-radius:99px;background:var(--line2);overflow:hidden}
+.ck-bar i{display:block;height:100%;background:var(--accent);border-radius:99px;transition:width .25s}
+.ck-prog.full .ck-bar i{background:var(--ok)}
+.ck-tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:4px;-webkit-overflow-scrolling:touch}
+.ck-tabs button{flex:none;padding:7px 12px;border-radius:99px;border:1px solid var(--line);background:var(--card);font-size:13.5px;font-weight:700;color:var(--sub)}
+.ck-tabs button span{font-weight:600;opacity:.75;margin-left:2px}
+.ck-tabs button.on{background:var(--c);border-color:var(--c);color:#fff}
+.ck-tabs button.full:not(.on){border-color:var(--ok);color:var(--ok)}
+.ck-sec{margin-top:16px}
+.ck-head{display:flex;align-items:center;gap:8px;margin:0 2px 8px;padding-left:10px;border-left:4px solid var(--c)}
+.ck-head b{flex:1;font-size:16px}
+.ck-head span{font-size:13px;font-weight:700;color:var(--sub)}
+.ck-head span.ok{color:var(--ok)}
+.ck-units{margin-bottom:2px}
+.ck-units small{opacity:.7;font-weight:600;margin-left:2px}
+.ck-item{display:flex;align-items:flex-start;gap:12px;width:100%;text-align:left;padding:13px 14px;border-bottom:1px solid var(--line)}
+.ck-item:last-child{border-bottom:0}
+.ck-box{flex:none;width:24px;height:24px;border-radius:7px;border:2px solid var(--line);display:grid;place-items:center;margin-top:1px;color:#fff;background:var(--card)}
+.ck-item.on .ck-box{background:var(--c);border-color:var(--c)}
+.ck-txt{display:block;font-size:15px;line-height:1.45;font-weight:600}
+.ck-item.on .ck-txt{color:var(--sub)}
+.ck-by{display:block;font-size:12px;color:var(--mute);margin-top:3px}
+.ck-item.ro{cursor:default}
 .tagpick{display:flex;flex-wrap:wrap;gap:6px}
 .tagpick button{padding:7px 13px;border-radius:99px;border:1px solid var(--line);font-size:13.5px;font-weight:700;color:var(--sub);background:var(--card)}
 .tagpick button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
@@ -324,11 +349,11 @@ table.rt td.ab{color:var(--danger);font-size:12px;white-space:normal}
 </style>
 </head>
 <body>
-<div id="splash"><div class="sp-in"><div class="sp-text" id="spText"></div><img class="sp-logo" src="icons/logo-full.png?v=66" alt="SLS BROADCAST · Location Management System"></div></div>
+<div id="splash"><div class="sp-in"><div class="sp-text" id="spText"></div><img class="sp-logo" src="icons/logo-full.png?v=67" alt="SLS BROADCAST · Location Management System"></div></div>
 <div id="app"></div>
 <div id="sheets"></div>
-<script src="config.js?v=66"></script>
-<script src="seed.js?v=66"></script>
-<script type="module" src="app.js?v=66"></script>
+<script src="config.js?v=67"></script>
+<script src="seed.js?v=67"></script>
+<script type="module" src="app.js?v=67"></script>
 </body>
 </html>

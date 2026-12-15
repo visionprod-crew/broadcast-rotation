@@ -117,7 +117,7 @@ const MAIN_TEAM = 'main';   // 기존 3시예배 방송팀 (기존 데이터 위
 const teamsOf = d => d?.teams || (d?.role && d.role !== 'owner' ? { [d.teamId || MAIN_TEAM]: d.role } : {});
 const memberIdsOf = d => d?.memberIds || (d?.memberId ? { [d.teamId || MAIN_TEAM]: d.memberId } : {});
 const topRole = teams => ROLE_ORDER.find(r => Object.values(teams).includes(r)) || 'member';
-const EMPTY_TEAM = () => ({ members: {}, rotations: {}, settings: { ...DEFAULT_SETTINGS }, acks: {}, avail: {} });
+const EMPTY_TEAM = () => ({ members: {}, rotations: {}, settings: { ...DEFAULT_SETTINGS }, acks: {}, avail: {}, checks: {} });
 // 사람 기록 (한 사람 = 기록 하나) — 로컬 모드 저장 위치
 const LS_PEOPLE = 'vfc-rotation:people';
 const LS_NAMES = 'vfc-rotation:names';   // 방송팀 전체 이름 목록 (용병 검색용: 이름·또래·소속 팀만)
@@ -296,7 +296,8 @@ class LocalStore {
   async saveAck(date, memberId) { (this.data.acks ||= {})[`${date}_${memberId}`] = { date, memberId, uid: this.user.uid, at: Date.now() }; this._save(); }
   async saveAvail(date, memberId, ans) { (this.data.avail ||= {})[`${date}_${memberId}`] = { date, memberId, uid: this.user.uid, ans, at: Date.now() }; this._save(); }
   async setTeamFlag(k, v) { this.data.settings = { ...this.data.settings, [k]: v }; this._save(); }
-  async replaceAll(d) { this.data = { ...clone(d), acks: this.data.acks || {}, avail: this.data.avail || {} }; this._save(); }
+  async saveCheck(date, key, done) { (this.data.checks ||= {})[`${date}_${key}`] = { date, key, done, uid: this.user.uid, by: this.user.name, at: Date.now() }; this._save(); }
+  async replaceAll(d) { this.data = { ...clone(d), acks: this.data.acks || {}, avail: this.data.avail || {}, checks: this.data.checks || {} }; this._save(); }
 }
 
 /* ───────── Firebase 저장소 (로그인 + 실시간 공유) ───────── */
@@ -452,6 +453,9 @@ class FirebaseStore {
     U.push(F.onSnapshot(F.query(this.col('acks'), F.where('date', '>=', addDays(todayISO(), -21))), s => { const o = {}; s.forEach(d => o[d.id] = d.data()); this.data.acks = o; this._emit(); }, e => console.warn('acks', e.code)));
     // 참석 여부 응답 (다가오는 예배 것만)
     U.push(F.onSnapshot(F.query(this.col('avail'), F.where('date', '>=', addDays(todayISO(), -7))), s => { const o = {}; s.forEach(d => o[d.id] = d.data()); this.data.avail = o; this._emit(); }, e => console.warn('avail', e.code)));
+    // 예배 전 체크리스트 (최근 5주 것만 실시간, 더 지난 날짜는 열 때 한 번 불러옴)
+    this.ckOld = {}; this.ckOldDates = new Set();
+    U.push(F.onSnapshot(F.query(this.col('checks'), F.where('date', '>=', addDays(todayISO(), -35))), s => { const o = {}; s.forEach(d => o[d.id] = d.data()); this.data.checks = { ...this.ckOld, ...o }; this._emit(); }, e => console.warn('checks', e.code)));
   }
   // 6개월 이전 기록 (지난 달 보기·전체 분석·백업 때 한 번만)
   ensureHistory() {
@@ -651,6 +655,16 @@ class FirebaseStore {
     try { await this.F.setDoc(this.ref('settings', 'main'), { [k]: v }, { merge: true }); }
     catch (e) { throw new Error(e.code === 'permission-denied' ? '권한이 없어요 (관리자: Firebase 보안 규칙 업데이트 필요)' : e.message); }
   }
+  async saveCheck(date, key, done) {
+    try { await this.F.setDoc(this.ref('checks', `${date}_${key}`), { date, key, done, uid: this.user.uid, by: this.user.name, at: Date.now() }); }
+    catch (e) { throw new Error(e.code === 'permission-denied' ? '권한이 없어요 (관리자: Firebase 보안 규칙 업데이트 필요)' : e.message); }
+  }
+  async loadChecks(date) {
+    const { F } = this, t = this.teamId, s = await F.getDocs(F.query(this.col('checks'), F.where('date', '==', date)));
+    if (t !== this.teamId) return;
+    s.forEach(d => this.ckOld[d.id] = d.data()); this.ckOldDates.add(date);
+    this.data.checks = { ...this.data.checks, ...this.ckOld }; this._emit();
+  }
   async saveAck(date, memberId) {
     try { await this.F.setDoc(this.ref('acks', `${date}_${memberId}`), { date, memberId, uid: this.user.uid, at: Date.now() }); }
     catch (e) { throw new Error(e.code === 'permission-denied' ? '확인 기능 권한이 아직 설정되지 않았어요 (관리자: Firebase 보안 규칙 업데이트 필요)' : e.message); }
@@ -820,6 +834,200 @@ function openAvail(date) {
   draw(); loadSubs();
   const off = () => draw(); store.subscribe(off); el._onClose = () => store.listeners.delete(off);
 }
+/* ───────── 예배 전 체크리스트 (팀·날짜별) ─────────
+ * 항목 목록: 팀 설정(settings)의 checklist — 없으면 아래 기본 목록(금요심야 방송팀 체크리스트)
+ * 체크 기록: checks/{날짜_항목열쇠} = { date, key, done, uid, by, at } — 팀원 누구나 체크, 본인 이름으로 남음
+ * 항목열쇠: 자리(units)가 있는 담당은 '항목id@자리id', 없으면 '항목id'
+ * 항목 편집: 교역자·팀장·부팀장 (only = 그 자리에서만 보이는 항목) */
+const DEFAULT_CHECKLIST = { sections: [
+  { id: 'sub', name: '자막', color: '#e0a800', slots: ['text'], items: [
+    { id: 'sub-beam', text: '빔 프로젝터를 켰나요?' },
+    { id: 'sub-prompter', text: '프롬프터 자막 화면을 켰나요?' },
+    { id: 'sub-ready', text: '찬양, 설교 제목과 설교자, 본문, 인용 구문이 모두 준비됐나요?' },
+    { id: 'sub-lyrics', text: '찬양 가사의 순서와 맞춤법을 확인했나요?' },
+    { id: 'sub-avmute', text: '찬양 때 중앙 자막을 AV Mute로 끄고 켜는 작업을 했나요?' },
+  ] },
+  { id: 'pd', name: 'PD', color: '#e8592f', slots: ['pd'], items: [
+    { id: 'pd-atem', text: '아템 불러오기를 했나요?' },
+    { id: 'pd-youtube', text: '유튜브 송출 예약을 했나요?' },
+    { id: 'pd-dvr', text: 'DVR을 끄고, ‘송출 종료 후 다시 보기 일부 공개로 전환’을 켰나요?' },
+    { id: 'pd-light', text: '강대상 불을 껐나요?' },
+    { id: 'pd-intercom', text: '인터폰 통신은 잘 되나요?' },
+    { id: 'pd-golive', text: '유튜브 송출 버튼을 예배 시작 전에 눌렀나요?' },
+    { id: 'pd-prayer', text: '찬양이 마친 뒤, 기도회용 화면을 준비했나요?' },
+  ] },
+  { id: 'cam', name: '카메라', color: '#2b8fd6', units: [
+    { id: 'main', name: '메인', desc: '1·2번 메인캠', slots: ['main1', 'main2'] },
+    { id: 'mv3', name: '무빙3', desc: '3번 무빙캠', slots: ['cam3'] },
+    { id: 'mv4', name: '무빙4', desc: '4번 무빙캠', slots: ['cam4'] },
+    { id: 'ptz', name: 'PTZ', desc: '5·6번 PTZ', slots: ['ptz'] },
+    { id: 'jib', name: '지미집', desc: '7번 지미집', slots: ['jib'] },
+  ], items: [
+    { id: 'cam-video', text: '카메라가 잘 나오는지 확인했나요?' },
+    { id: 'cam-battery', text: '카메라 배터리가 부족하지는 않은지 확인했나요?', only: ['mv3', 'mv4'] },
+    { id: 'cam-exposure', text: '노출량 조절은 잘 되었나요?' },
+    { id: 'cam-wb', text: '화이트 밸런스가 잘 맞나요?' },
+    { id: 'cam-intercom', text: '인터폰 통신은 잘 되나요?' },
+  ] },
+] };
+const CK_COLORS = ['#e0a800', '#e8592f', '#2b8fd6', '#2c9a6a', '#8b5cf6', '#e0567f', '#14a3b8'];
+const checklistOf = () => { const c = D().settings?.checklist; return c?.sections?.length ? c : DEFAULT_CHECKLIST; };
+const ckUnits = s => s.units?.length ? s.units : [null];
+const ckUses = (it, u) => !u || !it.only?.length || it.only.includes(u.id);
+const ckKey = (it, u) => u ? `${it.id}@${u.id}` : it.id;
+function ckRows(cl = checklistOf()) {
+  const out = [];
+  cl.sections.forEach(s => ckUnits(s).forEach(u => s.items.forEach(it => { if (ckUses(it, u)) out.push({ key: ckKey(it, u), sec: s.id, unit: u?.id || null, it }); })));
+  return out;
+}
+const ckOf = (date, key) => D().checks?.[`${date}_${key}`] || null;
+const ckDone = (date, key) => !!ckOf(date, key)?.done;
+const ckCount = (date, rows) => rows.filter(r => ckDone(date, r.key)).length;
+const ckLocked = date => date < todayISO();   // 지난 예배는 보기만
+const ckKnown = date => store.mode === 'local' || date >= addDays(todayISO(), -35) || store.ckOldDates?.has(date);
+
+// 날짜 카드의 '체크리스트' 줄
+function checklistLineHTML(r) {
+  const rows = ckRows(); if (!rows.length) return '';
+  const n = ckCount(r.date, rows), full = n === rows.length;
+  if (r.date < todayISO() && !n) return '';   // 지난 예배는 체크 기록이 있을 때만
+  const badge = !ckKnown(r.date) ? '<span class="muted small">열어서 보기</span>'
+    : `<span class="chip ${full ? 'spare' : n ? 'warn' : ''}" style="margin:0">${full ? '✓ 모두 완료' : `✅ ${n} / ${rows.length}`}</span>`;
+  return `<div class="line"><span class="k">체크리스트</span><button class="btn sm ghost" data-act="checklist" data-v="${r.date}" style="height:30px;padding:0 10px;gap:6px">${badge}${I.chev}</button></div>`;
+}
+
+// 내가 그날 맡은 포지션 → 체크리스트 담당·자리
+function ckMine(date, cl) {
+  const me = myMemberId(), r = D().rotations[date];
+  const mine = me && r ? SLOTS.filter(s => r[s.k] === me).map(s => s.k) : [];
+  const secs = [], units = {};
+  cl.sections.forEach(s => {
+    if (s.units?.length) { const u = s.units.find(u => (u.slots || []).some(k => mine.includes(k))); if (u) { units[s.id] = u.id; secs.push(s.id); } }
+    else if ((s.slots || []).some(k => mine.includes(k))) secs.push(s.id);
+  });
+  return { secs, units, positions: me && r ? positionsOf(r, me) : [] };
+}
+
+function openChecklist(date) {
+  const locked = ckLocked(date);
+  const startCl = checklistOf(), mine = ckMine(date, startCl);
+  let filter = mine.secs.length === 1 ? mine.secs[0] : 'all';
+  const unitSel = {};
+  startCl.sections.forEach(s => { if (s.units?.length) { const saved = lsGet('vfc-rotation:ckUnit:' + s.id, null); unitSel[s.id] = mine.units[s.id] || (s.units.some(u => u.id === saved) ? saved : null); } });
+  const el = openSheet({
+    title: `${dotDate(date).slice(5)}(${dow(date)}) 예배 전 체크리스트`, wide: true, body: '<div id="ckBody"></div>',
+    foot: `${can.editRotation() ? `<button class="btn" id="ckEdit">${I.pen}항목 편집</button>` : ''}<button class="btn primary grow" data-close>닫기</button>`,
+  });
+  if (!ckKnown(date) && store.loadChecks) store.loadChecks(date).catch(e => toast('지난 체크 기록을 불러오지 못했어요: ' + (e.code || e.message)));
+  const timeTxt = c => { const d = new Date(c.at); const t = `${d.getHours() < 12 ? '오전' : '오후'} ${(d.getHours() % 12) || 12}:${pad(d.getMinutes())}`; return toISO(d) === date ? t : `${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${t}`; };
+  const draw = () => {
+    const box = $('#ckBody', el); if (!box) return;
+    const cl = checklistOf(), rows = ckRows(cl), total = rows.length, done = ckCount(date, rows);
+    if (filter !== 'all' && !cl.sections.some(s => s.id === filter)) filter = 'all';
+    const secRows = id => rows.filter(r => r.sec === id);
+    const pct = total ? Math.round(done / total * 100) : 0;
+    box.innerHTML = `
+      <div class="card ck-prog ${total && done === total ? 'full' : ''}">
+        <div class="row" style="gap:8px"><b class="grow">${total && done === total ? (locked ? '모두 체크했던 예배예요' : '모든 준비가 끝났어요! 은혜로운 예배 되세요 🙏') : `${total}개 중 <span style="color:var(--accent)">${done}</span>개 체크했어요`}</b>${locked ? '<span class="chip">지난 예배 · 보기만</span>' : ''}</div>
+        <div class="ck-bar"><i style="width:${pct}%"></i></div>
+        ${mine.positions.length ? `<div class="muted small">내 포지션: <b>${mine.positions.map(esc).join(', ')}</b>${mine.secs.length ? ' · 내 담당 항목부터 보여드려요' : ''}</div>` : ''}
+      </div>
+      <div class="ck-tabs">${[{ id: 'all', name: '전체' }, ...cl.sections].map(s => { const rs = s.id === 'all' ? rows : secRows(s.id), n = ckCount(date, rs); return `<button class="${filter === s.id ? 'on' : ''} ${rs.length && n === rs.length ? 'full' : ''}" data-f="${esc(s.id)}" style="--c:${esc(s.color || 'var(--accent)')}">${esc(s.name)} <span>${n}/${rs.length}</span></button>`; }).join('')}</div>
+      ${cl.sections.filter(s => filter === 'all' || filter === s.id).map(s => {
+        const rs = secRows(s.id), n = ckCount(date, rs);
+        const us = s.units?.length ? s.units : null, uSel = us ? us.find(u => u.id === unitSel[s.id]) : null;
+        const units = us ? `<div class="tagpick ck-units">${us.map(u => { const ur = rs.filter(r => r.unit === u.id), un = ckCount(date, ur); return `<button type="button" class="${unitSel[s.id] === u.id ? 'on' : ''}" data-u="${esc(s.id)}|${esc(u.id)}">${esc(u.name)} <small>${ur.length && un === ur.length ? '✓' : `${un}/${ur.length}`}</small></button>`; }).join('')}</div>
+          <div class="muted small" style="margin:8px 2px 2px">${uSel ? esc(uSel.desc || uSel.name) : '맡은 자리를 골라 주세요'}</div>` : '';
+        const show = us ? rs.filter(r => r.unit === unitSel[s.id]) : rs;
+        return `<div class="ck-sec" style="--c:${esc(s.color || 'var(--accent)')}">
+          <div class="ck-head"><b>${esc(s.name)}</b><span class="${rs.length && n === rs.length ? 'ok' : ''}">${rs.length && n === rs.length ? '✓ 완료' : `${n} / ${rs.length}`}</span></div>
+          ${units}
+          <div class="card list">${show.map(r => { const c = ckOf(date, r.key), on = !!c?.done; return `<button type="button" class="ck-item ${on ? 'on' : ''} ${locked ? 'ro' : ''}" data-k="${esc(r.key)}" role="checkbox" aria-checked="${on}">
+            <span class="ck-box">${on ? I.check : ''}</span><span class="grow"><span class="ck-txt">${esc(r.it.text)}</span>${on && c.at ? `<span class="ck-by">${esc(c.by || '')} · ${timeTxt(c)}</span>` : ''}</span></button>`; }).join('') || `<div class="empty" style="padding:16px">${us ? '위에서 자리를 고르면 항목이 보여요' : '항목이 없어요'}</div>`}</div>
+        </div>`;
+      }).join('')}
+      <p class="muted small" style="margin:12px 2px 0">팀원 누구나 체크할 수 있고, 체크하면 다른 사람 화면에도 바로 보여요. 체크한 사람 이름과 시각이 같이 남아요.${can.editRotation() ? ' 항목은 아래 <b>항목 편집</b>에서 바꿀 수 있어요.' : ''}</p>`;
+    box.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; draw(); });
+    box.querySelectorAll('[data-u]').forEach(b => b.onclick = () => { const [s, u] = b.dataset.u.split('|'); unitSel[s] = u; lsSet('vfc-rotation:ckUnit:' + s, u); draw(); });
+    box.querySelectorAll('[data-k]').forEach(b => b.onclick = () => toggle(b.dataset.k));
+  };
+  const toggle = async key => {
+    if (locked) return toast('지난 예배 체크리스트는 바꿀 수 없어요');
+    const rows = ckRows(), before = ckCount(date, rows), next = !ckDone(date, key);
+    try {
+      const p = store.saveCheck(date, key, next);
+      if (navigator.vibrate) { try { navigator.vibrate(8); } catch {} }
+      if (next && before === rows.length - 1) toast('모든 준비가 끝났어요! 은혜로운 예배 되세요 🙏');
+      await p;
+    } catch (e) { toast('저장하지 못했어요: ' + e.message); draw(); }
+  };
+  $('#ckEdit', el)?.addEventListener('click', () => openChecklistEditor());
+  draw();
+  const off = () => draw(); store.subscribe(off); el._onClose = () => store.listeners.delete(off);
+}
+
+// 항목 편집 (교역자·팀장·부팀장): 담당별로 한 줄에 한 항목, 자리가 있는 담당은 줄 끝 [무빙3, 무빙4]로 그 자리에만
+function openChecklistEditor() {
+  let secs = clone(checklistOf().sections);
+  const lineOf = (s, it) => it.text + (s.units?.length && it.only?.length ? ` [${it.only.map(id => s.units.find(u => u.id === id)?.name).filter(Boolean).join(', ')}]` : '');
+  const el = openSheet({
+    title: '체크리스트 항목 편집', wide: true, body: '<div id="ceBody"></div><div class="err" id="ceErr"></div>',
+    foot: `<button class="btn" id="ceReset">기본 항목으로</button><button class="btn grow" data-close>취소</button><button class="btn primary grow" id="ceSave">저장</button>`,
+  });
+  const read = () => {   // 화면 입력값 → secs (이름·항목 줄)
+    el.querySelectorAll('[data-sec]').forEach(box => { const s = secs[+box.dataset.sec]; s.name = $('.ce-name', box).value.trim(); s._lines = $('.ce-lines', box).value; });
+  };
+  const draw = () => {
+    $('#ceBody', el).innerHTML = `<p class="muted small" style="margin:-4px 2px 12px">${esc(D().settings.teamName)}에만 적용돼요. 한 줄에 한 항목씩 적어 주세요. 문구를 그대로 둔 항목은 지금까지의 체크가 유지돼요.</p>` +
+      secs.map((s, i) => `<div class="card" data-sec="${i}" style="padding:12px 14px;margin-bottom:10px;border-left:4px solid ${esc(s.color || 'var(--accent)')}">
+        <div class="row" style="gap:8px"><input class="input grow ce-name" value="${esc(s.name)}" placeholder="담당 이름 (예: 음향)" maxlength="20"><button type="button" class="btn sm danger" data-del="${i}">삭제</button></div>
+        ${s.units?.length ? `<div class="muted small" style="margin:8px 2px 0">자리: ${s.units.map(u => esc(u.name)).join(' · ')} — 항목은 자리마다 따로 체크해요. 줄 끝에 <b>[무빙3, 무빙4]</b>처럼 쓰면 그 자리에만 보여요.</div>` : ''}
+        <textarea class="input ce-lines" rows="${Math.max(4, s.items.length + 2)}" style="height:auto;padding:10px;line-height:1.55;margin-top:8px" placeholder="예: 마이크 배터리를 확인했나요?">${esc(s._lines ?? s.items.map(it => lineOf(s, it)).join('\n'))}</textarea>
+      </div>`).join('') +
+      `<button type="button" class="btn block ghost" id="ceAdd">${I.plus}담당 추가</button>`;
+    el.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+      read(); const s = secs[+b.dataset.del];
+      if (!await confirmBox(`'${s.name || '이름 없는 담당'}' 담당과 그 항목을 모두 뺄까요?\n저장해야 반영돼요.`, '빼기', true)) return;
+      secs.splice(+b.dataset.del, 1); draw();
+    });
+    $('#ceAdd', el).onclick = () => { read(); secs.push({ id: uid('s'), name: '', color: CK_COLORS[secs.length % CK_COLORS.length], items: [], _lines: '' }); draw(); el.querySelector(`[data-sec="${secs.length - 1}"] .ce-name`)?.focus(); };
+  };
+  const build = () => {   // 입력 → 저장할 목록 (같은 문구면 예전 항목 id를 그대로 씀)
+    read();
+    const out = [];
+    for (const s of secs) {
+      if (!s.name) throw new Error('담당 이름을 적어 주세요');
+      const old = new Map(s.items.map(it => [it.text, it.id])), used = new Set(), items = [];
+      for (let line of (s._lines ?? s.items.map(it => lineOf(s, it)).join('\n')).split('\n')) {
+        line = line.trim(); if (!line) continue;
+        let only;
+        const m = s.units?.length && line.match(/^(.*?)\s*\[([^\]]*)\]$/);
+        if (m) {
+          line = m[1].trim();
+          only = m[2].split(/[,·]/).map(x => x.trim()).filter(Boolean).map(n => { const u = s.units.find(u => u.name === n); if (!u) throw new Error(`'${s.name}'에 '${n}' 자리가 없어요 (${s.units.map(u => u.name).join(', ')} 중에서)`); return u.id; });
+        }
+        if (!line) continue;
+        let id = old.get(line); if (!id || used.has(id)) id = uid('i'); used.add(id);
+        items.push({ id, text: line, ...(only?.length ? { only } : {}) });
+      }
+      if (!items.length) throw new Error(`'${s.name}'에 항목이 없어요. 항목을 적거나 담당을 빼 주세요`);
+      const { _lines, ...rest } = s; out.push({ ...rest, items });
+    }
+    if (!out.length) throw new Error('담당이 하나 이상 있어야 해요');
+    return { sections: out };
+  };
+  $('#ceSave', el).onclick = async () => {
+    const err = $('#ceErr', el); err.textContent = '';
+    let cl; try { cl = build(); } catch (e) { err.textContent = e.message; return; }
+    try { await store.setTeamFlag('checklist', cl); closeSheet(el); toast('체크리스트 항목을 저장했어요'); } catch (e) { err.textContent = '저장 실패: ' + e.message; }
+  };
+  $('#ceReset', el).onclick = async () => {
+    if (!await confirmBox('기본 항목(자막·PD·카메라)으로 되돌릴까요?\n저장해야 반영돼요.', '되돌리기')) return;
+    secs = clone(DEFAULT_CHECKLIST.sections); draw();
+  };
+  draw();
+}
+
 function myNextHTML() {
   const me = myMemberId(); if (!me) return '';
   const today = todayISO();
@@ -1371,6 +1579,7 @@ function renderSvc(r, isNext, isPast) {
       <div class="line"><span class="k">예비/휴가</span>${chips(r.spare, 'spare')}</div>
       <div class="line"><span class="k">불참</span>${r.absent?.length ? r.absent.map(id => `<span class="chip absent">${esc(nameOf(id))}${r.selfAbsent?.[id] ? '<small style="opacity:.75;font-weight:500">· 본인</small>' : ''}</span>`).join('') : chips(r.absent, 'absent')}</div>
       ${availOn() && !isPast ? availLineHTML(r, me) : ''}
+      ${checklistLineHTML(r)}
       ${msgs.length ? `<div class="line">${msgs.map(t => `<span class="chip warn">⚠︎ ${esc(t)}</span>`).join('')}</div>` : ''}
     </div>
   </article>`;
@@ -2768,6 +2977,7 @@ const ACT = {
   openMember: v => openMemberEditor(v),
   memberAn: v => openMemberAnalysis(v),
   avail: v => openAvail(v),
+  checklist: v => openChecklist(v),
   availAns: async v => {
     const [d, a] = v.split('|'), me = myMemberId();
     if (!me) return toast('명단에서 내 이름을 찾지 못했어요. 팀장에게 문의해 주세요');
